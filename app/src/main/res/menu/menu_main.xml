@@ -34,6 +34,19 @@
         android:orderInCategory="51" />
 
     <item
+        android:id="@+id/action_rate_app"
+        android:title="@string/action_rate_app"
+        android:visible="false"
+        app:showAsAction="never"
+        android:orderInCategory="60" />
+
+    <item
+        android:id="@+id/action_support_app"
+        android:title="@string/action_support_app"
+        app:showAsAction="never"
+        android:orderInCategory="61" />
+
+    <item
         android:id="@+id/action_quit"
         android:title="@string/quit_app"
         android:icon="@drawable/ic_power_off"

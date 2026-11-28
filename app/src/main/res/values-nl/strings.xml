@@ -637,4 +637,21 @@
     <string name="incomplete_connection_title">Verbinding aanvullen</string>
     <string name="incomplete_credentials_message">„%1$s” is zonder inloggegevens geïmporteerd. Voer je gebruikersnaam en wachtwoord in om haar te gebruiken.</string>
     <string name="incomplete_share_message">„%1$s” heeft nog geen share. Bewerk de verbinding en kies een share.</string>
+    <string name="action_rate_app">SambaLite beoordelen</string>
+    <string name="action_support_app">SambaLite steunen</string>
+    <string name="support_subtitle">SambaLite is gratis, open source en zonder advertenties. De app wordt in vrije tijd ontwikkeld.</string>
+    <string name="rate_hint_message">SambaLite is gratis, open source en zonder advertenties. Een beoordeling op Google Play helpt anderen de app te vinden.</string>
+    <string name="rate_hint_not_now">Niet nu</string>
+    <string name="support_rate_title">Beoordelen op Google Play</string>
+    <string name="support_star_title">Geef het project een ster op GitHub</string>
+    <string name="support_primary_summary">Helpt anderen de app te vinden</string>
+    <string name="support_website_title">Projectwebsite</string>
+    <string name="support_website_summary">Informatie en documentatie</string>
+    <string name="support_source_title">Broncode op GitHub</string>
+    <string name="support_source_summary">Bekijk de code of draag bij</string>
+    <string name="support_issue_title">Probleem melden</string>
+    <string name="support_issue_summary">Opent de issuetracker</string>
+    <string name="support_version">Versie %1$s</string>
+    <string name="support_version_from">Versie %1$s · geïnstalleerd via %2$s</string>
+    <string name="support_no_app_for_link">Geen app gevonden die deze link kan openen.</string>
 </resources>

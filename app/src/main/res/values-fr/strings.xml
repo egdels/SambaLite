@@ -664,4 +664,21 @@
     <string name="incomplete_connection_title">Compléter la connexion</string>
     <string name="incomplete_credentials_message">« %1$s » a été importée sans identifiants. Saisissez votre nom d’utilisateur et votre mot de passe pour l’utiliser.</string>
     <string name="incomplete_share_message">« %1$s » n’a pas encore de partage. Modifiez-la et choisissez un partage.</string>
+    <string name="action_rate_app">Noter SambaLite</string>
+    <string name="action_support_app">Soutenir SambaLite</string>
+    <string name="support_subtitle">SambaLite est gratuite, open source et sans publicité. Elle est développée sur le temps libre.</string>
+    <string name="rate_hint_message">SambaLite est gratuite, open source et sans publicité. Une note sur Google Play aide d\'autres personnes à la trouver.</string>
+    <string name="rate_hint_not_now">Pas maintenant</string>
+    <string name="support_rate_title">Noter sur Google Play</string>
+    <string name="support_star_title">Ajouter une étoile au projet sur GitHub</string>
+    <string name="support_primary_summary">Aide d\'autres personnes à trouver l\'application</string>
+    <string name="support_website_title">Site web du projet</string>
+    <string name="support_website_summary">Informations et documentation</string>
+    <string name="support_source_title">Code source sur GitHub</string>
+    <string name="support_source_summary">Consultez le code ou contribuez</string>
+    <string name="support_issue_title">Signaler un problème</string>
+    <string name="support_issue_summary">Ouvre le suivi des tickets</string>
+    <string name="support_version">Version %1$s</string>
+    <string name="support_version_from">Version %1$s · installée depuis %2$s</string>
+    <string name="support_no_app_for_link">Aucune application trouvée pour ouvrir ce lien.</string>
 </resources>

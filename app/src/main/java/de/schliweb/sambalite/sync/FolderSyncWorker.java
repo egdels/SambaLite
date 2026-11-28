@@ -420,6 +420,9 @@ public class FolderSyncWorker extends Worker {
         diskCheckTarget = parseLocalFolderUri(config);
         syncFolder(config, connection);
         status = recorder.completedStatus(isStopped());
+        if (status == SyncRunResult.Status.COMPLETED) {
+          de.schliweb.sambalite.support.RatingHint.recordSuccess(getApplicationContext());
+        }
         if (isStopped()) {
           // Stopped by the user or the system: the folder was not fully synced, so the last-sync
           // time must not move forward.

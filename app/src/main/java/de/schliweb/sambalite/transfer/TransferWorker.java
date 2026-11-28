@@ -581,6 +581,7 @@ public class TransferWorker extends Worker {
       }
 
       LogUtils.i(TAG, "Transfer completed: " + transfer.displayName);
+      de.schliweb.sambalite.support.RatingHint.recordSuccess(getApplicationContext());
       transferActionLog.log(
           isUpload
               ? TransferActionLog.Action.UPLOAD_COMPLETED

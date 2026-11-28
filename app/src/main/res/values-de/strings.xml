@@ -637,4 +637,21 @@
     <string name="incomplete_connection_title">Verbindung vervollständigen</string>
     <string name="incomplete_credentials_message">„%1$s“ wurde ohne Zugangsdaten importiert. Gib Benutzername und Passwort ein, um sie zu nutzen.</string>
     <string name="incomplete_share_message">„%1$s“ hat noch keine Freigabe. Bearbeite die Verbindung und wähle eine Freigabe.</string>
+    <string name="action_rate_app">SambaLite bewerten</string>
+    <string name="action_support_app">SambaLite unterstützen</string>
+    <string name="support_subtitle">SambaLite ist kostenlos, quelloffen und werbefrei. Die App entsteht in der Freizeit.</string>
+    <string name="rate_hint_message">SambaLite ist kostenlos, quelloffen und werbefrei. Eine Bewertung bei Google Play hilft anderen, die App zu finden.</string>
+    <string name="rate_hint_not_now">Nicht jetzt</string>
+    <string name="support_rate_title">Bei Google Play bewerten</string>
+    <string name="support_star_title">Dem Projekt auf GitHub einen Stern geben</string>
+    <string name="support_primary_summary">Hilft anderen, die App zu finden</string>
+    <string name="support_website_title">Projekt-Website</string>
+    <string name="support_website_summary">Informationen und Dokumentation</string>
+    <string name="support_source_title">Quellcode auf GitHub</string>
+    <string name="support_source_summary">Code ansehen oder mitarbeiten</string>
+    <string name="support_issue_title">Problem melden</string>
+    <string name="support_issue_summary">Öffnet die Fehlerverwaltung</string>
+    <string name="support_version">Version %1$s</string>
+    <string name="support_version_from">Version %1$s · installiert über %2$s</string>
+    <string name="support_no_app_for_link">Keine App gefunden, die diesen Link öffnen kann.</string>
 </resources>

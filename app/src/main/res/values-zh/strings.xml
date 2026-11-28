@@ -613,4 +613,21 @@
     <string name="incomplete_connection_title">完善连接</string>
     <string name="incomplete_credentials_message">“%1$s”导入时没有登录凭据。请输入您的用户名和密码后使用。</string>
     <string name="incomplete_share_message">“%1$s”尚未设置分享。请编辑该连接并选择一个分享。</string>
+    <string name="action_rate_app">为 SambaLite 评分</string>
+    <string name="action_support_app">支持 SambaLite</string>
+    <string name="support_subtitle">SambaLite 免费、开源且无广告，由作者利用业余时间开发。</string>
+    <string name="rate_hint_message">SambaLite 免费、开源且无广告。在 Google Play 上评分可以帮助其他人找到它。</string>
+    <string name="rate_hint_not_now">暂不</string>
+    <string name="support_rate_title">在 Google Play 上评分</string>
+    <string name="support_star_title">在 GitHub 上为项目加星</string>
+    <string name="support_primary_summary">帮助其他人找到这款应用</string>
+    <string name="support_website_title">项目网站</string>
+    <string name="support_website_summary">信息与文档</string>
+    <string name="support_source_title">GitHub 上的源代码</string>
+    <string name="support_source_summary">查看代码或参与贡献</string>
+    <string name="support_issue_title">报告问题</string>
+    <string name="support_issue_summary">打开问题跟踪器</string>
+    <string name="support_version">版本 %1$s</string>
+    <string name="support_version_from">版本 %1$s · 安装来源：%2$s</string>
+    <string name="support_no_app_for_link">找不到可以打开此链接的应用。</string>
 </resources>

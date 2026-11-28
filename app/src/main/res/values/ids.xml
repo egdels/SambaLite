@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="support_row_star" type="id" />
+    <item name="support_row_rate" type="id" />
+    <item name="support_row_website" type="id" />
+    <item name="support_row_source" type="id" />
+    <item name="support_row_issue" type="id" />
+</resources>

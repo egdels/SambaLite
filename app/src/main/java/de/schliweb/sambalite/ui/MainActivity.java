@@ -47,6 +47,10 @@ import de.schliweb.sambalite.data.background.BackgroundSmbManager;
 import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.di.AppComponent;
 import de.schliweb.sambalite.security.BiometricAuthHelper;
+import de.schliweb.sambalite.support.InstallSource;
+import de.schliweb.sambalite.support.RatingHint;
+import de.schliweb.sambalite.support.SupportLinks;
+import de.schliweb.sambalite.support.SupportSheet;
 import de.schliweb.sambalite.sync.SyncConfig;
 import de.schliweb.sambalite.sync.SyncDirection;
 import de.schliweb.sambalite.sync.SyncManager;
@@ -364,6 +368,7 @@ public class MainActivity extends AppCompatActivity
                 if (welcomeCard != null) welcomeCard.setVisibility(View.GONE);
                 if (connectionsHeader != null) connectionsHeader.setVisibility(View.VISIBLE);
               }
+              updateRatingHint();
             });
 
     // Observe sync configurations
@@ -2114,6 +2119,10 @@ public class MainActivity extends AppCompatActivity
   public boolean onCreateOptionsMenu(Menu menu) {
     LogUtils.d("MainActivity", "Creating options menu");
     getMenuInflater().inflate(R.menu.menu_main, menu);
+    MenuItem rate = menu.findItem(R.id.action_rate_app);
+    if (rate != null) {
+      rate.setVisible(InstallSource.detect(this) == InstallSource.GOOGLE_PLAY);
+    }
     LogUtils.d("MainActivity", "Options menu created with " + menu.size() + " items");
     return true;
   }
@@ -2144,12 +2153,48 @@ public class MainActivity extends AppCompatActivity
       connectionFileController.startExport();
       return true;
     }
+    if (item.getItemId() == R.id.action_rate_app) {
+      rateOnGooglePlay();
+      return true;
+    }
+    if (item.getItemId() == R.id.action_support_app) {
+      SupportSheet.show(this, InstallSource.detect(this));
+      return true;
+    }
     if (item.getItemId() == R.id.action_quit) {
       LogUtils.d("MainActivity", "Quit menu item selected");
       handleQuit();
       return true;
     }
     return super.onOptionsItemSelected(item);
+  }
+
+  /** Opens the app's page on Google Play; the rating hint has then served its purpose. */
+  private void rateOnGooglePlay() {
+    RatingHint.markAnswered(this);
+    SupportLinks.openStoreListing(this);
+    updateRatingHint();
+  }
+
+  /**
+   * Shows the rating hint above the connections once it is due (see {@link RatingHint}), and hides
+   * it otherwise. Not shown next to the welcome card of an app without connections.
+   */
+  private void updateRatingHint() {
+    View card = findViewById(R.id.rate_hint_card);
+    if (card == null) return;
+    View welcomeCard = findViewById(R.id.welcome_card);
+    boolean hasConnections = welcomeCard == null || welcomeCard.getVisibility() != View.VISIBLE;
+    boolean show = hasConnections && RatingHint.shouldShow(this, InstallSource.detect(this));
+    card.setVisibility(show ? View.VISIBLE : View.GONE);
+    if (!show) return;
+    card.findViewById(R.id.rate_hint_not_now)
+        .setOnClickListener(
+            v -> {
+              RatingHint.markAnswered(this);
+              updateRatingHint();
+            });
+    card.findViewById(R.id.rate_hint_rate).setOnClickListener(v -> rateOnGooglePlay());
   }
 
   /** Number of queued or running transfers, kept up to date for the quit question. */
@@ -2463,6 +2508,7 @@ public class MainActivity extends AppCompatActivity
   @Override
   protected void onStart() {
     super.onStart();
+    updateRatingHint();
     // The state of a sync may have changed while the screen was not visible
     loadSyncHealth();
     if (backgroundSmbManager != null) {

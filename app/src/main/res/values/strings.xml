@@ -649,4 +649,21 @@
     <string name="incomplete_connection_title">Complete the connection</string>
     <string name="incomplete_credentials_message">“%1$s” was imported without credentials. Enter your username and password to use it.</string>
     <string name="incomplete_share_message">“%1$s” has no share yet. Edit it and choose a share.</string>
+    <string name="action_rate_app">Rate SambaLite</string>
+    <string name="action_support_app">Support SambaLite</string>
+    <string name="support_subtitle">SambaLite is free, open source and has no ads. It is developed in spare time.</string>
+    <string name="rate_hint_message">SambaLite is free, open source and has no ads. A rating on Google Play helps others find it.</string>
+    <string name="rate_hint_not_now">Not now</string>
+    <string name="support_rate_title">Rate on Google Play</string>
+    <string name="support_star_title">Star the project on GitHub</string>
+    <string name="support_primary_summary">Helps others find the app</string>
+    <string name="support_website_title">Project website</string>
+    <string name="support_website_summary">Information and documentation</string>
+    <string name="support_source_title">Source code on GitHub</string>
+    <string name="support_source_summary">Read the code or contribute</string>
+    <string name="support_issue_title">Report a problem</string>
+    <string name="support_issue_summary">Opens the issue tracker</string>
+    <string name="support_version">Version %1$s</string>
+    <string name="support_version_from">Version %1$s · installed from %2$s</string>
+    <string name="support_no_app_for_link">No app found that can open this link.</string>
 </resources>
