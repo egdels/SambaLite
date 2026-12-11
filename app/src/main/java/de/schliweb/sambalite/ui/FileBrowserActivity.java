@@ -33,6 +33,8 @@ import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.data.model.SmbFileItem;
 import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.di.AppComponent;
+import de.schliweb.sambalite.security.AccessGate;
+import de.schliweb.sambalite.security.BiometricAuthHelper;
 import de.schliweb.sambalite.sync.SyncConfig;
 import de.schliweb.sambalite.sync.SyncDirection;
 import de.schliweb.sambalite.sync.SyncManager;
@@ -43,6 +45,7 @@ import de.schliweb.sambalite.ui.operations.FileOperationsViewModel;
 import de.schliweb.sambalite.ui.utils.PreferenceUtils;
 import de.schliweb.sambalite.util.KeyboardUtils;
 import de.schliweb.sambalite.util.LogUtils;
+import de.schliweb.sambalite.util.PreferencesManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -71,6 +74,7 @@ public class FileBrowserActivity extends AppCompatActivity
   private static final String EXTRA_FROM_SHARE_UPLOAD = "extra_from_share_upload";
   private static final String EXTRA_SHARE_URIS = "extra_share_uris";
   private static final String EXTRA_FOLDER_PICKER_MODE = "extra_folder_picker_mode";
+  private static final String EXTRA_ACCESS_GRANTED = "extra_access_granted";
 
   @Inject ViewModelProvider.Factory viewModelFactory;
 
@@ -274,6 +278,15 @@ public class FileBrowserActivity extends AppCompatActivity
   }
 
   /**
+   * Marks an intent as coming from a caller that has just asked for authentication itself, so that
+   * the file browser does not ask a second time. Only the start screen may use this, after its own
+   * access protection let the user through.
+   */
+  public static @NonNull Intent withAccessGranted(@NonNull Intent intent) {
+    return intent.putExtra(EXTRA_ACCESS_GRANTED, true);
+  }
+
+  /**
    * Creates an intent to start this activity in folder picker mode. In this mode, a "Select this
    * folder" button is shown and regular FABs are hidden.
    *
@@ -343,6 +356,12 @@ public class FileBrowserActivity extends AppCompatActivity
     return intent;
   }
 
+  /** Whether access was granted to this file browser, see {@link AccessGate}. */
+  private AccessGate.Grant accessGrant;
+
+  /** True while the file browser waits for authentication and shows nothing. */
+  private boolean accessLocked;
+
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     LogUtils.d("FileBrowserActivity", "onCreate called");
@@ -408,8 +427,14 @@ public class FileBrowserActivity extends AppCompatActivity
       navigateToDefaultFolderPending = true;
     }
 
-    // Load connection from intent
-    loadConnectionFromIntent();
+    // Load connection from intent, behind the access protection (#53)
+    accessGrant = new ViewModelProvider(this).get(AccessGate.Grant.class);
+    if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_ACCESS_GRANTED, false)) {
+      // The start screen has just authenticated the user. Only a fresh start counts: an intent
+      // that Android restores after the end of the process still carries the extra.
+      accessGrant.grant();
+    }
+    openBehindAccessProtection();
 
     // Check for folder picker mode
     folderPickerMode = getIntent().getBooleanExtra(EXTRA_FOLDER_PICKER_MODE, false);
@@ -444,6 +469,67 @@ public class FileBrowserActivity extends AppCompatActivity
                 confirmFinishIfBusy();
               }
             });
+  }
+
+  /**
+   * Loads the connection, after asking for biometrics or the device credential if the access
+   * protection is on and nobody has asked yet. The file browser is reached from the start screen,
+   * from the share target and from notifications; asking here covers all of them. Until access is
+   * granted the screen stays empty, and without it the file browser closes.
+   */
+  private void openBehindAccessProtection() {
+    AccessGate.Decision decision =
+        AccessGate.decide(
+            new PreferencesManager(this).isAuthRequiredForAccess(),
+            accessGrant.isGranted(),
+            BiometricAuthHelper.isDeviceAuthAvailable(this));
+    if (decision == AccessGate.Decision.OPEN) {
+      loadConnectionFromIntent();
+      return;
+    }
+    accessLocked = true;
+    View content = findViewById(android.R.id.content);
+    content.setVisibility(View.INVISIBLE);
+    if (decision == AccessGate.Decision.REFUSE) {
+      LogUtils.w("FileBrowserActivity", "Access protection on, but no screen lock: refused");
+      new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+          .setTitle(R.string.auth_lock_required_title)
+          .setMessage(R.string.auth_lock_required_message)
+          .setPositiveButton(android.R.string.ok, null)
+          .setOnDismissListener(dialog -> finish())
+          .show();
+      return;
+    }
+    BiometricAuthHelper.authenticate(
+        this,
+        getString(R.string.auth_title_access),
+        getString(R.string.auth_subtitle_access),
+        new BiometricAuthHelper.AuthCallback() {
+          @Override
+          public void onAuthSuccess() {
+            accessGrant.grant();
+            accessLocked = false;
+            content.setVisibility(View.VISIBLE);
+            // getIntent() is the latest one if another arrived while the prompt was open
+            loadConnectionFromIntent();
+          }
+
+          @Override
+          public void onAuthFailure(@NonNull String errorMessage) {
+            android.widget.Toast.makeText(
+                    FileBrowserActivity.this,
+                    getString(R.string.auth_failed, errorMessage),
+                    android.widget.Toast.LENGTH_LONG)
+                .show();
+            finish();
+          }
+
+          @Override
+          public void onAuthCancelled() {
+            LogUtils.d("FileBrowserActivity", "Authentication cancelled, closing");
+            finish();
+          }
+        });
   }
 
   @Override
@@ -1739,6 +1825,10 @@ public class FileBrowserActivity extends AppCompatActivity
     if (intent == null) return;
     // Update the stored intent so getIntent() returns the latest one
     setIntent(intent);
+    if (accessLocked) {
+      // Still waiting for authentication; the connection is loaded from this intent afterwards
+      return;
+    }
 
     // If a different connection is requested, reload; otherwise just handle the notification extras
     String newConnId = intent.getStringExtra(EXTRA_CONNECTION_ID);

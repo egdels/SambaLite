@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Access protection could be bypassed through the share target** (#53, reported by [@bo-x-oq](https://github.com/bo-x-oq)): With "require authentication to open a share" turned on, only the start screen asked for the fingerprint or the device PIN. Sharing a file from another app to SambaLite opened the file browser without asking, and so did tapping the notification of a transfer or a search; all files of the protected share could then be seen, opened, downloaded and changed. The file browser now asks for authentication itself, whichever way it is opened, and shows nothing until access is granted; cancelling closes it. From the start screen there is still only one prompt. A file browser that Android restores after the app was ended asks again.
+
 ## [3.3.0] - 2026-11-27
 
 ### Added
