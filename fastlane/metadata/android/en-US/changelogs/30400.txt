@@ -1,0 +1,3 @@
+- Security: With the access protection on, the file browser now asks for the fingerprint or PIN whichever way it is opened. Sharing a file to SambaLite or tapping a notification skipped the prompt before (issue #53).
+- New: "Support SambaLite" in the menu of the start screen, with the project website, the issue tracker and a way to rate the app or star it on GitHub.
+- New: Installations from Google Play are asked once for a rating, after a week of use.
