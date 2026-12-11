@@ -918,7 +918,10 @@ public class MainActivity extends AppCompatActivity
   }
 
   private void openFileBrowser(@NonNull SmbConnection connection) {
-    Intent intent = FileBrowserActivity.createIntent(this, connection.getId());
+    // Reached only through runProtected, which has already asked for authentication
+    Intent intent =
+        FileBrowserActivity.withAccessGranted(
+            FileBrowserActivity.createIntent(this, connection.getId()));
     startActivity(intent);
     LogUtils.i(
         "MainActivity",

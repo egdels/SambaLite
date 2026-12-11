@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **"Support SambaLite" and a way to rate the app**: The app had no place that told users how they can support the project. The menu of the start screen now has "Support SambaLite", which opens a sheet with the project website, the issue tracker and, depending on where the app was installed from, "Rate on Google Play" or "Star the project on GitHub". Installations from Google Play also have "Rate SambaLite" in the menu and see a hint on the start screen once, after at least a week and ten transfers or syncs that went through; "Not now" removes it for good. The app itself links to no donations, so the same build fits Google Play and F-Droid. No new libraries and no new permissions; the app only reads which store installed it. Translations in all 7 languages.
+### Fixed
+- **Access protection could be bypassed through the share target** (#53, reported by [@bo-x-oq](https://github.com/bo-x-oq)): With "require authentication to open a share" turned on, only the start screen asked for the fingerprint or the device PIN. Sharing a file from another app to SambaLite opened the file browser without asking, and so did tapping the notification of a transfer or a search; all files of the protected share could then be seen, opened, downloaded and changed. The file browser now asks for authentication itself, whichever way it is opened, and shows nothing until access is granted; cancelling closes it. From the start screen there is still only one prompt. A file browser that Android restores after the app was ended asks again.
 
 ## [3.3.0] - 2026-11-27
 
