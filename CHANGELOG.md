@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-13
+
 ### Added
 - **"Support SambaLite" and a way to rate the app**: The app had no place that told users how they can support the project. The menu of the start screen now has "Support SambaLite", which opens a sheet with the project website, the issue tracker and, depending on where the app was installed from, "Rate on Google Play" or "Star the project on GitHub". Installations from Google Play also have "Rate SambaLite" in the menu and see a hint on the start screen once, after at least a week and ten transfers or syncs that went through; "Not now" removes it for good. The app itself links to no donations, so the same build fits Google Play and F-Droid. No new libraries and no new permissions; the app only reads which store installed it. Translations in all 7 languages.
 
