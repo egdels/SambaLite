@@ -47,6 +47,7 @@ import de.schliweb.sambalite.sync.db.FileSyncState;
 import de.schliweb.sambalite.sync.db.SyncStateStore;
 import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
+import de.schliweb.sambalite.util.MediaLocation;
 import de.schliweb.sambalite.util.SmbClientConfigs;
 import de.schliweb.sambalite.util.StorageCapabilityResolver;
 import de.schliweb.sambalite.util.TimestampCapability;
@@ -1041,8 +1042,8 @@ public class FolderSyncWorker extends Worker {
             SMB2CreateDisposition.FILE_OVERWRITE_IF,
             null)) {
 
-      try (InputStream is =
-              getApplicationContext().getContentResolver().openInputStream(localFile.getUri());
+      // with the location in photos and videos, if the app may read it (#55)
+      try (InputStream is = MediaLocation.open(getApplicationContext(), localFile.getUri());
           OutputStream os = remoteFile.getOutputStream()) {
 
         if (is == null) {

@@ -58,6 +58,7 @@ import de.schliweb.sambalite.ui.operations.TransferActionLog;
 import de.schliweb.sambalite.ui.utils.PreferenceUtils;
 import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
+import de.schliweb.sambalite.util.MediaLocation;
 import de.schliweb.sambalite.util.SafDocumentUris;
 import de.schliweb.sambalite.util.SmbClientConfigs;
 import de.schliweb.sambalite.util.TimestampUtils;
@@ -805,7 +806,8 @@ public class TransferWorker extends Worker {
 
     long uploadStartTime = System.currentTimeMillis();
 
-    try (InputStream rawIn = resolver.openInputStream(sourceUri)) {
+    // with the location in photos and videos, if the app may read it (#55)
+    try (InputStream rawIn = MediaLocation.open(getApplicationContext(), sourceUri)) {
       if (rawIn == null) {
         throw new IOException("Cannot open input stream for: " + transfer.displayName);
       }

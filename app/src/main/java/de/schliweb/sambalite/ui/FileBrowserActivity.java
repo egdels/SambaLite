@@ -105,6 +105,7 @@ public class FileBrowserActivity extends AppCompatActivity
   ProgressController progressController;
 
   ActivityResultController activityResultController;
+  private MediaLocationPrompt mediaLocationPrompt;
   // ServiceController removed; using BackgroundSmbManager directly
   private InputController inputController;
 
@@ -985,6 +986,8 @@ public class FileBrowserActivity extends AppCompatActivity
             this, fileOperationsViewModel, fileListViewModel, uiState, backgroundSmbManager);
 
     activityResultController = new ActivityResultController(this, uiState, inputController);
+    // registers for an activity result, so it is made while the activity is created
+    mediaLocationPrompt = new MediaLocationPrompt(this);
 
     // ServiceController removed; BackgroundSmbManager handles service binding internally.
 
@@ -1021,12 +1024,12 @@ public class FileBrowserActivity extends AppCompatActivity
         new DialogController.UploadCallback() {
           @Override
           public void onFileUploadRequested() {
-            activityResultController.selectFileToUpload();
+            mediaLocationPrompt.askOnce(activityResultController::selectFileToUpload);
           }
 
           @Override
           public void onFolderContentsUploadRequested() {
-            activityResultController.selectFolderToUpload();
+            mediaLocationPrompt.askOnce(activityResultController::selectFolderToUpload);
           }
         });
 
@@ -2129,6 +2132,15 @@ public class FileBrowserActivity extends AppCompatActivity
       boolean wifiOnly,
       boolean mirror,
       boolean mirrorUseTrash) {
+    // A sync that uploads runs in the background, where Android cannot ask for the location in
+    // photos: ask before it is saved and its first run starts (#55)
+    if (direction != SyncDirection.REMOTE_TO_LOCAL && MediaLocationPrompt.isToBeAsked(this)) {
+      mediaLocationPrompt.askOnce(
+          () ->
+              handleSyncSetupConfirmed(
+                  direction, intervalMinutes, remotePath, wifiOnly, mirror, mirrorUseTrash));
+      return;
+    }
     try {
       saveSyncSetup(direction, intervalMinutes, remotePath, wifiOnly, mirror, mirrorUseTrash);
     } finally {

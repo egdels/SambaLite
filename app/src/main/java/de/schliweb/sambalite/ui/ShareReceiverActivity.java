@@ -75,6 +75,9 @@ public class ShareReceiverActivity extends AppCompatActivity {
 
   private boolean handedOff = false;
 
+  /** Asks once for the location in uploaded photos (#55). */
+  private final MediaLocationPrompt mediaLocationPrompt = new MediaLocationPrompt(this);
+
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
@@ -246,31 +249,35 @@ public class ShareReceiverActivity extends AppCompatActivity {
         shareUris.size(),
         currentFolder,
         temporaryAccessHint(),
-        () -> {
-          try {
-            startUploadsViaFileBrowser();
-          } catch (IOException | SecurityException e) {
-            // SecurityException: the sharing app did not grant read access to its files, so they
-            // cannot be handed on to the upload either
-            LogUtils.e(TAG, "Error starting uploads: " + e.getMessage());
-            String message =
-                e instanceof SecurityException
-                    ? getString(R.string.share_no_read_access)
-                    : String.valueOf(e.getMessage());
-            // Finish only after the message was read: finishing right away closed it unseen
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.upload_failed)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok, null)
-                .setOnDismissListener(d -> finish())
-                .show();
-          }
-        },
+        // asks once for the location in the photos first (#55)
+        () -> mediaLocationPrompt.askOnce(this::uploadShared),
         () -> {
           // Show connection selection dialog, then open FileBrowserActivity for folder browsing
           showConnectionSelectionForFolderChange();
         },
         this::finish);
+  }
+
+  /** Hands the shared files on to the upload; tells the user when that is not possible. */
+  private void uploadShared() {
+    try {
+      startUploadsViaFileBrowser();
+    } catch (IOException | SecurityException e) {
+      // SecurityException: the sharing app did not grant read access to its files, so they
+      // cannot be handed on to the upload either
+      LogUtils.e(TAG, "Error starting uploads: " + e.getMessage());
+      String message =
+          e instanceof SecurityException
+              ? getString(R.string.share_no_read_access)
+              : String.valueOf(e.getMessage());
+      // Finish only after the message was read: finishing right away closed it unseen
+      new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+          .setTitle(R.string.upload_failed)
+          .setMessage(message)
+          .setPositiveButton(android.R.string.ok, null)
+          .setOnDismissListener(d -> finish())
+          .show();
+    }
   }
 
   /**

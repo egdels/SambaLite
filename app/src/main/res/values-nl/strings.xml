@@ -654,4 +654,9 @@
     <string name="support_version">Versie %1$s</string>
     <string name="support_version_from">Versie %1$s · geïnstalleerd via %2$s</string>
     <string name="support_no_app_for_link">Geen app gevonden die deze link kan openen.</string>
+    <!-- Location in uploaded photos (#55) -->
+    <string name="media_location_title">Locatie van foto\'s behouden</string>
+    <string name="media_location_message">Android verwijdert de locatie uit foto\'s en video\'s die SambaLite uploadt, tenzij je SambaLite toestaat die te lezen. Android vraagt daarna om toegang tot foto\'s en video\'s: kies volledige toegang, niet beperkte toegang. SambaLite ziet daardoor je foto\'s niet, alleen de locatie in de foto\'s die het uploadt, en geeft die alleen door aan je server.</string>
+    <string name="media_location_continue">Doorgaan</string>
+    <string name="media_location_denied">Foto\'s en video\'s worden zonder locatie geüpload. Je kunt het later toestaan in de app-instellingen van Android.</string>
 </resources>

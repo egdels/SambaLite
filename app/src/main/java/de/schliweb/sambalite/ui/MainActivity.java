@@ -126,6 +126,9 @@ public class MainActivity extends AppCompatActivity
   /** The config edited in the open "Edit Sync" dialog, for the folder collision check. */
   @Nullable private SyncConfig editSyncConfig;
 
+  /** Asks once for the location in uploaded photos (#55). */
+  private final MediaLocationPrompt mediaLocationPrompt = new MediaLocationPrompt(this);
+
   private final ActivityResultLauncher<android.net.Uri> pickEditSyncFolder =
       registerForActivityResult(
           new ActivityResultContracts.OpenDocumentTree(),
@@ -435,6 +438,9 @@ public class MainActivity extends AppCompatActivity
 
     // Battery optimization check for better background performance
     checkBatteryOptimizationOnFirstRun();
+
+    // Syncs that upload from before #55: ask once for the location in their photos
+    askMediaLocationForSyncs();
 
     // Debug: Check if there are already connections loaded
     if (viewModel.getConnections().getValue() != null) {
@@ -1276,6 +1282,7 @@ public class MainActivity extends AppCompatActivity
                     mirror,
                     mirrorUseTrash);
                 EnhancedUIUtils.showInfo(this, getString(R.string.sync_config_updated));
+                mediaLocationPrompt.askOnceFor(direction);
                 return;
               }
 
@@ -1288,6 +1295,7 @@ public class MainActivity extends AppCompatActivity
 
               viewModel.updateSyncConfig(config);
               EnhancedUIUtils.showInfo(this, getString(R.string.sync_config_updated));
+              mediaLocationPrompt.askOnceFor(direction);
             })
         .setNegativeButton(R.string.cancel, null)
         .setOnDismissListener(
@@ -2543,6 +2551,29 @@ public class MainActivity extends AppCompatActivity
       smbServiceDiscovery.stop();
     }
     LogUtils.d("MainActivity", "onDestroy called");
+  }
+
+  /**
+   * Asks once for the location in photos when a sync uploads (#55): a sync runs in the background,
+   * where Android cannot ask. Not while another question of the start is due, then at a later
+   * start.
+   */
+  private void askMediaLocationForSyncs() {
+    if (!MediaLocationPrompt.isToBeAsked(this)) return;
+    if (BatteryOptimizationUtils.shouldShowBatteryOptimizationDialog(this)) return;
+    if (Build.VERSION.SDK_INT >= 33
+        && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+      return;
+    }
+    findViewById(android.R.id.content)
+        .postDelayed(
+            () -> {
+              if (isFinishing() || isDestroyed()) return;
+              mediaLocationPrompt.askOnceFor(
+                  new de.schliweb.sambalite.sync.SyncRepository(this).getAllSyncConfigs());
+            },
+            1500);
   }
 
   /** Checks battery optimization settings on first app start */

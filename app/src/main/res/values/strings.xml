@@ -666,4 +666,9 @@
     <string name="support_version">Version %1$s</string>
     <string name="support_version_from">Version %1$s · installed from %2$s</string>
     <string name="support_no_app_for_link">No app found that can open this link.</string>
+    <!-- Location in uploaded photos (#55) -->
+    <string name="media_location_title">Keep photo locations</string>
+    <string name="media_location_message">Android removes the location from photos and videos that SambaLite uploads, unless you allow SambaLite to read it. Android then asks about access to photos and videos: choose “Allow all”. SambaLite does not get to see your photos through this, only the location in those it uploads, and passes it on to your server only.</string>
+    <string name="media_location_continue">Continue</string>
+    <string name="media_location_denied">Photos and videos will be uploaded without their location. You can allow it later in the app settings of Android.</string>
 </resources>
