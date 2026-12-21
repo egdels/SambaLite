@@ -43,6 +43,8 @@ public final class Syncer {
     public static final String TRASH = ".sambalite-trash";
     /** Files the systems make for themselves; not passed on. */
     static final Set<String> IGNORED = Set.of(".DS_Store", "Thumbs.db", "desktop.ini", ".localized");
+    /** Folders deeper than this are taken for a loop of links on the server. */
+    static final int DEEPEST = 64;
     /** Room kept free on this computer, beyond the file. */
     static final long ROOM = 64L * 1024 * 1024;
     private static final String FORBIDDEN = "\\/:*?\"<>|";
@@ -210,10 +212,14 @@ public final class Syncer {
         if (bothMatch(known, ls, lm, rs, rm)) {
             return;
         }
-        if (localChanged(known, ls, lm) && remoteMatches(known, rs, rm) && lm - rm > TOLERANCE) {
+        if (localChanged(known, ls, lm) && remoteMatches(known, rs, rm)) {
+            // changed here only: up, whatever the times say (a file put back from a backup is older
+            // than the share's copy)
             upload(p, rpath, r, ls, lm);
         } else if (same(ls, lm, rs, rm)) {
             state.put(r, ls, lm, rs, rm);
+        } else if (sync.direction() == Sync.Direction.BOTH && localMatches(known, ls, lm)) {
+            // changed on the share only: the way down takes it, whatever the times say
         } else if (lm - rm > TOLERANCE) {
             upload(p, rpath, r, ls, lm);
         }
@@ -234,6 +240,11 @@ public final class Syncer {
 
     private void down(String rdir, Path dir, String rel, boolean source) throws IOException {
         stopIfCancelled();
+        if (depth(rel) >= DEEPEST) {
+            // a loop of links on the server
+            folderFailed(rel, new java.nio.file.FileSystemLoopException(rdir));
+            return;
+        }
         List<Remote.Entry> remotes;
         try {
             remotes = new ArrayList<>(remote.list(rdir));
@@ -268,7 +279,7 @@ public final class Syncer {
             try {
                 if (e.folder()) {
                     if (here == null) {
-                        here = Files.createDirectory(dir.resolve(e.name()));
+                        here = Files.createDirectory(Paths.local(dir, e.name()));
                         line(Sync.Action.FOLDER, r, null);
                     } else if (!Files.isDirectory(here, LinkOption.NOFOLLOW_LINKS)) {
                         throw new FileAlreadyExistsException(here.toString());
@@ -278,7 +289,7 @@ public final class Syncer {
                     if (here != null && !Files.isRegularFile(here, LinkOption.NOFOLLOW_LINKS)) {
                         throw new FileAlreadyExistsException(here.toString());
                     }
-                    downFile(e, here == null ? dir.resolve(e.name()) : here, here != null, r, source);
+                    downFile(e, here == null ? Paths.local(dir, e.name()) : here, here != null, r, source);
                 }
             } catch (Stop x) {
                 throw x;
@@ -301,7 +312,7 @@ public final class Syncer {
         if (bothMatch(known, ls, lm, rs, rm)) {
             return;
         }
-        if (source && localMatches(known, ls, lm) && !remoteMatches(known, rs, rm)) {
+        if (localMatches(known, ls, lm) && !remoteMatches(known, rs, rm)) {
             // changed on the share only: down, whatever the times say (a file put back from a backup
             // is older than the copy here)
             download(e, here, r);
@@ -393,7 +404,8 @@ public final class Syncer {
     private boolean goneOnShare(String rel) throws IOException {
         String path = Paths.join(remoteRoot, rel);
         Remote.Entry e = remote.find(path);
-        if (e == null) {
+        if (e == null || e.folder()) {
+            // a folder where the file was has been put there since: not this sync's to delete
             return true;
         }
         if (sync.trash()) {
@@ -410,12 +422,12 @@ public final class Syncer {
     }
 
     private boolean goneHere(String rel) throws IOException {
-        Path p = localRoot.resolve(rel);
-        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+        Path p = Paths.local(localRoot, rel);
+        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
             return true;
         }
         if (sync.trash()) {
-            Path into = localRoot.resolve(TRASH).resolve(stamp()).resolve(rel);
+            Path into = Paths.local(localRoot, TRASH + "/" + stamp() + "/" + rel);
             Files.createDirectories(into.getParent());
             Files.move(p, into);
             line(Sync.Action.TRASHED, rel, null);
@@ -444,7 +456,7 @@ public final class Syncer {
             }
             if (pruneShare(e.path(), r, source) && !source.contains(r)) {
                 try {
-                    remote.delete(e.path());
+                    remote.deleteEmptyFolder(e.path());
                     line(Sync.Action.DELETED, r + "/", null);
                     left--;
                 } catch (IOException x) {
@@ -508,6 +520,9 @@ public final class Syncer {
 
     private boolean collectRemote(String rdir, String rel, Set<String> out) throws IOException {
         stopIfCancelled();
+        if (depth(rel) >= DEEPEST) {
+            return false; // a loop of links on the server: not read whole, so nothing is deleted
+        }
         List<Remote.Entry> all;
         try {
             all = remote.list(rdir);

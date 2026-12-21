@@ -118,6 +118,36 @@ public final class App extends Application {
         t.start();
     }
 
+    /**
+     * Marks a file copied from a share as coming from elsewhere, as a browser marks a download:
+     * Windows (Mark of the Web) and macOS (quarantine) then warn before a program or script in it
+     * runs, rather than starting it on a double click. Where that cannot be done it stays unmarked.
+     */
+    static void markFromElsewhere(Path file) {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (os.contains("win")) {
+                // the Internet zone: a share's file is no more to be trusted than a download
+                try (var out = new java.io.FileOutputStream(file.toAbsolutePath() + ":Zone.Identifier")) {
+                    out.write("[ZoneTransfer]\r\nZoneId=3\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                }
+            } else if (os.contains("mac")) {
+                // not through Java's attribute view: it puts "user." in front of the name on macOS
+                String value = String.format("0081;%08x;SambaLite;", System.currentTimeMillis() / 1000);
+                Process p = new ProcessBuilder("/usr/bin/xattr", "-w", "com.apple.quarantine", value,
+                        file.toAbsolutePath().toString()).redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                if (p.waitFor() != 0) {
+                    throw new IOException("xattr: " + p.exitValue());
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException e) {
+            System.getLogger("App").log(System.Logger.Level.WARNING, "Cannot mark " + file, e);
+        }
+    }
+
     static List<String> openCommand(String os, Path path) {
         String name = os.toLowerCase(java.util.Locale.ROOT);
         String file = path.toAbsolutePath().toString();

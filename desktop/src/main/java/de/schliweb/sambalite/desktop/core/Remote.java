@@ -32,6 +32,17 @@ public interface Remote extends Closeable {
     /** Deletes a file, or a folder with everything in it. */
     void delete(String path) throws IOException;
 
+    /**
+     * Deletes a folder only if it is empty, else fails with
+     * {@link java.nio.file.DirectoryNotEmptyException}: what came into it meanwhile stays.
+     */
+    default void deleteEmptyFolder(String path) throws IOException {
+        if (!list(path).isEmpty()) {
+            throw new java.nio.file.DirectoryNotEmptyException(path);
+        }
+        delete(path);
+    }
+
     /** Moves within the share; fails if {@code to} is taken, unless it is a file to be replaced. */
     void rename(String from, String to, boolean replace) throws IOException;
 

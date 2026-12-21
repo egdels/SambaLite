@@ -21,21 +21,41 @@ public final class SyncState {
     public record File(long localSize, long localModified, long remoteSize, long remoteModified) {}
 
     private final Path file;
+    /** The folders it is of, or {@code null}. */
+    private final String of;
     private final Map<String, File> files = new HashMap<>();
     private int unsaved;
 
-    private SyncState(Path file) {
+    private SyncState(Path file, String of) {
         this.file = file;
+        this.of = of;
     }
 
     public static SyncState load(Path folder, String id) throws IOException {
-        SyncState s = new SyncState(folder.resolve("sync").resolve(id + ".json"));
+        return load(folder, id, null);
+    }
+
+    /**
+     * The state of a sync between these folders. A state of others is as none: a run of the sync
+     * before its folders were changed may save its state after that, and a mirror would take the old
+     * folder's files for deleted in the new one.
+     */
+    public static SyncState load(Path folder, Sync sync) throws IOException {
+        return load(folder, sync.id(), sync.connection() + "\n" + sync.local() + "\n" + sync.remote());
+    }
+
+    private static SyncState load(Path folder, String id, String of) throws IOException {
+        SyncState s = new SyncState(folder.resolve("sync").resolve(id + ".json"), of);
         String text = Store.read(s.file);
         if (text == null) {
             return s;
         }
         try {
             Map<String, Object> root = Json.object(Json.parse(text));
+            Object was = root == null ? null : root.get("of");
+            if (of != null && was != null && !of.equals(was)) {
+                return s;
+            }
             Map<String, Object> all = root == null ? null : Json.object(root.get("files"));
             if (all != null) {
                 for (var e : all.entrySet()) {
@@ -92,6 +112,9 @@ public final class SyncState {
             all.put(e.getKey(), new ArrayList<>(List.of(f.localSize, f.localModified, f.remoteSize, f.remoteModified)));
         }
         Map<String, Object> root = new LinkedHashMap<>();
+        if (of != null) {
+            root.put("of", of);
+        }
         root.put("files", all);
         Store.write(file, Json.write(root));
         unsaved = 0;

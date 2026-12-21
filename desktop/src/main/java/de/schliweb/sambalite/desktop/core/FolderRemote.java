@@ -73,6 +73,18 @@ public class FolderRemote implements Remote {
     }
 
     @Override
+    public void deleteEmptyFolder(String path) throws IOException {
+        Path p = at(path);
+        if (p.equals(root)) {
+            throw new java.nio.file.AccessDeniedException(path);
+        }
+        if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+            throw new java.nio.file.NotDirectoryException(path);
+        }
+        Files.delete(p); // fails with DirectoryNotEmptyException if something is in it
+    }
+
+    @Override
     public void delete(String path) throws IOException {
         Path p = at(path);
         if (p.equals(root)) {

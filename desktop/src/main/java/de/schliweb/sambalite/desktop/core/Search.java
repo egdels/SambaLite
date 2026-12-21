@@ -46,6 +46,13 @@ public final class Search {
         return pattern.matcher(e.name()).matches();
     }
 
+    /** Folders deeper than this below the start are not searched: a loop of links on the server. */
+    static final int DEEPEST = 64;
+
+    private static int depth(String path) {
+        return path.isEmpty() ? 0 : (int) path.chars().filter(c -> c == '/').count() + 1;
+    }
+
     /**
      * Walks a folder, and with {@code deep} all below it, and hands each match over as it is found.
      * A folder that cannot be read is skipped and told to {@code skipped}.
@@ -54,6 +61,7 @@ public final class Search {
             BooleanSupplier cancelled) throws IOException {
         Deque<String> todo = new ArrayDeque<>();
         todo.add(Paths.normal(folder));
+        int top = depth(Paths.normal(folder));
         boolean first = true;
         while (!todo.isEmpty()) {
             if (cancelled.getAsBoolean()) {
@@ -79,7 +87,8 @@ public final class Search {
                 if (matches(e)) {
                     found.accept(e);
                 }
-                if (deep && e.folder()) {
+                if (deep && e.folder() && depth(e.path()) - top <= DEEPEST) {
+                    // deeper is taken for a loop of links on the server
                     todo.add(e.path());
                 }
             }

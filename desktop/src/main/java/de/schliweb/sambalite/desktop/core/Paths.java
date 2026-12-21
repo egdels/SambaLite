@@ -38,6 +38,50 @@ public final class Paths {
         return path.substring(path.lastIndexOf('/') + 1);
     }
 
+    /**
+     * Whether a name from a share is one name only, and so safe to put after a folder of this
+     * computer: not empty, not {@code .} or {@code ..}, with no separator, drive colon or control
+     * character. A share does not give others, unless the server is broken or means harm: a name
+     * like {@code ..\..\x} would lead out of the folder on Windows.
+     */
+    public static boolean isName(String name) {
+        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '/' || c == '\\' || c == ':' || c < 32) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code rel}, a path of a share, as a file or folder inside {@code root} of this computer.
+     *
+     * @throws java.nio.file.AccessDeniedException if it would lead out of {@code root}
+     */
+    public static java.nio.file.Path local(java.nio.file.Path root, String rel)
+            throws java.nio.file.AccessDeniedException {
+        java.nio.file.Path base = root.toAbsolutePath().normalize();
+        java.nio.file.Path p = base;
+        for (String part : rel.split("/")) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (!isName(part)) {
+                throw new java.nio.file.AccessDeniedException(rel, null, "Not a name");
+            }
+            p = p.resolve(part);
+        }
+        p = p.normalize();
+        if (!p.startsWith(base) || p.equals(base) && !rel.isBlank()) {
+            throw new java.nio.file.AccessDeniedException(rel, null, "Outside " + base);
+        }
+        return p;
+    }
+
     /** Whether {@code path} is {@code folder} or inside it. */
     public static boolean within(String path, String folder) {
         return folder.isEmpty() || path.equals(folder) || path.startsWith(folder + "/");

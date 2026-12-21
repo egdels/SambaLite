@@ -1182,9 +1182,10 @@ final class MainWindow {
     /** Downloads a file into a folder of the app's and opens it with the system's app for it. */
     private void openFile(Remote.Entry e) {
         Remote r = remote;
-        Path target = settings.folder.resolve("open").resolve(UUID.randomUUID().toString()).resolve(e.name());
         work.run(text("busy.opening", e.name()), cancel -> {
+            Path target = Paths.local(settings.folder.resolve("open").resolve(UUID.randomUUID().toString()), e.name());
             Copier.download(r, e.path(), target, false, (d, s) -> { }, cancel::get);
+            App.markFromElsewhere(target);
             return target;
         }, showFile, x -> complain(text("open.failed", e.name(), Texts.failure(x))));
     }
@@ -1479,17 +1480,24 @@ final class MainWindow {
                     continue;
                 }
                 if (e.folder()) {
-                    walkRemote(r, e.path(), to.resolve(e.name()), c, replace, list, cancel);
+                    walkRemote(r, e.path(), Paths.local(to, e.name()), c, replace, list, cancel, 0);
                 } else {
-                    list.add(Transfer.of(c.id(), false, e.path(), to.resolve(e.name()).toString(), e.size(), replace));
+                    list.add(Transfer.of(c.id(), false, e.path(), Paths.local(to, e.name()).toString(), e.size(),
+                            replace));
                 }
             }
             return list;
         }, list -> queued(list), x -> complain(text("download.failed", Texts.failure(x))));
     }
 
+    /** Folders deeper than this are taken for a loop of links on the server. */
+    static final int DEEPEST = 64;
+
     private static void walkRemote(Remote r, String path, Path local, Connection c, boolean replace,
-            List<Transfer> list, AtomicBoolean cancel) throws IOException {
+            List<Transfer> list, AtomicBoolean cancel, int depth) throws IOException {
+        if (depth > DEEPEST) {
+            throw new java.nio.file.FileSystemLoopException(path);
+        }
         Files.createDirectories(local);
         for (Remote.Entry e : r.list(path)) {
             if (cancel.get()) {
@@ -1499,9 +1507,10 @@ final class MainWindow {
                 continue;
             }
             if (e.folder()) {
-                walkRemote(r, e.path(), local.resolve(e.name()), c, replace, list, cancel);
+                walkRemote(r, e.path(), Paths.local(local, e.name()), c, replace, list, cancel, depth + 1);
             } else {
-                list.add(Transfer.of(c.id(), false, e.path(), local.resolve(e.name()).toString(), e.size(), replace));
+                list.add(Transfer.of(c.id(), false, e.path(), Paths.local(local, e.name()).toString(), e.size(),
+                        replace));
             }
         }
     }
@@ -1581,9 +1590,13 @@ final class MainWindow {
                     throw new Failure.Cancelled();
                 }
                 String name = p.getFileName().toString();
-                if (Files.isDirectory(p)) {
+                if (Files.isSymbolicLink(p)) {
+                    // as a sync does: a link to a folder above would go round for ever
+                    continue;
+                }
+                if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     walkLocal(r, p, Paths.join(path, name), c, replace, list, cancel);
-                } else if (Files.isRegularFile(p)) {
+                } else if (Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     list.add(Transfer.of(c.id(), true, Paths.join(path, name), p.toString(), Files.size(p), replace));
                 }
             }

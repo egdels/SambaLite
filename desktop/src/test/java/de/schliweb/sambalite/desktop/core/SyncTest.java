@@ -380,4 +380,80 @@ public class SyncTest {
             assertEquals(Set.of("c.txt"), SyncState.load(data, "m").paths());
         }
     }
+
+    @Test
+    public void aFilePutBackFromABackupHereGoesUpThoughItIsOlder() throws IOException {
+        for (Sync.Direction d : List.of(Sync.Direction.UP, Sync.Direction.BOTH)) {
+            write(here.resolve("bericht.txt"), "neu", then);
+            Sync s = sync(d, false, true);
+            assertEquals(d.toString(), 1, run(s).uploaded());
+
+            // yesterday's version, put back here: changed here only
+            write(here.resolve("bericht.txt"), "gestern", then - 5 * HOUR);
+            Sync.Run r = run(s);
+            assertEquals(d.toString(), 1, r.uploaded());
+            assertEquals(d.toString(), 0, r.downloaded());
+            assertEquals("gestern", read(there("bericht.txt")));
+            assertEquals("gestern", read(here.resolve("bericht.txt")));
+            Files.delete(here.resolve("bericht.txt"));
+            Files.delete(there("bericht.txt"));
+        }
+    }
+
+    @Test
+    public void bothWaysAFilePutBackFromABackupOnTheShareComesDown() throws IOException {
+        write(here.resolve("bericht.txt"), "neu", then);
+        Sync s = sync(Sync.Direction.BOTH, false, true);
+        assertEquals(1, run(s).uploaded());
+
+        write(there("bericht.txt"), "gestern", then - 5 * HOUR);
+        Sync.Run r = run(s);
+        assertEquals(0, r.uploaded());
+        assertEquals(1, r.downloaded());
+        assertEquals("gestern", read(here.resolve("bericht.txt")));
+    }
+
+    @Test
+    public void theStateOfOtherFoldersIsAsNone() throws IOException {
+        write(here.resolve("a.txt"), "a", then);
+        Sync s = sync(Sync.Direction.UP, true, false);
+        SyncState state = SyncState.load(data, s);
+        state.put("a.txt", 1, then, 1, then);
+        state.save();
+
+        assertEquals(Set.of("a.txt"), SyncState.load(data, s).paths());
+        Sync moved = new Sync(s.id(), "c", here.resolve("x").toString(), "Backup/Fotos", s.direction(), 60, true,
+                true, false);
+        assertTrue(SyncState.load(data, moved).paths().isEmpty());
+    }
+
+    @Test
+    public void aMirrorTakesAwayAFolderOfTheShareOnlyIfItIsEmpty() throws IOException {
+        Files.createDirectories(there("alt"));
+        write(there("alt/neu.jpg"), "x", then);
+        try {
+            remote.deleteEmptyFolder("Backup/Fotos/alt");
+            org.junit.Assert.fail("not empty");
+        } catch (java.nio.file.DirectoryNotEmptyException expected) {
+            // stays
+        }
+        assertTrue(Files.exists(there("alt/neu.jpg")));
+        Files.delete(there("alt/neu.jpg"));
+        remote.deleteEmptyFolder("Backup/Fotos/alt");
+        assertFalse(Files.exists(there("alt")));
+    }
+
+    @Test
+    public void aMirrorDoesNotDeleteAFolderPutWhereAFileWas() throws IOException {
+        write(here.resolve("a.txt"), "a", then);
+        Sync s = sync(Sync.Direction.UP, true, false);
+        run(s);
+        Files.delete(here.resolve("a.txt"));
+        Files.delete(there("a.txt"));
+        write(there("a.txt/drin.txt"), "d", then);
+
+        run(s);
+
+        assertTrue(Files.exists(there("a.txt/drin.txt")));
+    }
 }

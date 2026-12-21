@@ -284,7 +284,8 @@ public final class SmbRemote implements Remote {
             List<Entry> out = new ArrayList<>();
             for (FileIdBothDirectoryInformation i : s.list(smb(f))) {
                 String name = i.getFileName();
-                if (name.equals(".") || name.equals("..")) {
+                if (!Paths.isName(name)) {
+                    // ".", "..", or a name no share gives: it could lead out of a folder here
                     continue;
                 }
                 boolean dir = (i.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue()) != 0;
@@ -348,6 +349,25 @@ public final class SmbRemote implements Remote {
                 Thread.currentThread().interrupt();
                 throw new java.io.InterruptedIOException();
             }
+        });
+    }
+
+    @Override
+    public void deleteEmptyFolder(String path) throws IOException {
+        String p = Paths.normal(path);
+        if (p.isEmpty()) {
+            throw new AccessDeniedException("", null, "The share itself");
+        }
+        call(p, false, s -> {
+            try {
+                s.rmdir(smb(p), false);
+            } catch (SMBApiException e) {
+                if (e.getStatus() == com.hierynomus.mserref.NtStatus.STATUS_DIRECTORY_NOT_EMPTY) {
+                    throw new java.nio.file.DirectoryNotEmptyException(p);
+                }
+                throw e;
+            }
+            return null;
         });
     }
 
