@@ -18,6 +18,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 import de.schliweb.sambalite.util.LogUtils;
+import de.schliweb.sambalite.util.MediaStoreFiles;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -132,17 +133,29 @@ final class LocalFolderListing {
 
     List<Entry> entries = new ArrayList<>(children.length);
     for (DocumentFile child : children) {
-      Metadata m = null;
-      if (metadata != null) {
-        try {
-          m = metadata.get(DocumentsContract.getDocumentId(child.getUri()));
-        } catch (RuntimeException e) {
-          m = null;
-        }
+      String documentId = documentId(child);
+      Metadata m = metadata != null && documentId != null ? metadata.get(documentId) : null;
+      Entry entry = new Entry(child, m);
+      // A photo in Android's trash is no file of the folder for the user: a sync treats it as
+      // deleted and does not upload it under its original name (#56).
+      if (MediaStoreFiles.isTrashedOrPending(entry.getName(), documentId)) {
+        LogUtils.d(TAG, "Skipping trashed or pending media file " + documentId);
+        continue;
       }
-      entries.add(new Entry(child, m));
+      entries.add(entry);
     }
     return entries;
+  }
+
+  /** Returns the document ID of a child, or {@code null} if it is no document of a provider. */
+  @Nullable
+  private static String documentId(@NonNull DocumentFile child) {
+    try {
+      Uri uri = child.getUri();
+      return uri != null ? DocumentsContract.getDocumentId(uri) : null;
+    } catch (RuntimeException e) { // a file:// URI has no document ID
+      return null;
+    }
   }
 
   /**

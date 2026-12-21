@@ -104,6 +104,27 @@ public class SafFolderScannerTest {
     assertTrue(new SafFolderScanner(MEMORY_LISTER).scan(unknownTree, "", null).isEmpty());
   }
 
+  /** A photo in Android's trash, which the provider names like the original, is not uploaded (#56). */
+  @Test
+  public void scan_leavesOutTrashedAndPendingMediaFiles() {
+    SafFolderScanner.ChildLister camera =
+        (treeUri, parentId) ->
+            Arrays.asList(
+                new SafFolderScanner.Entry("root/IMG_0002.jpg", "IMG_0002.jpg", false, 5),
+                new SafFolderScanner.Entry(
+                    "root/.trashed-1767225600-IMG_0001.jpg", "IMG_0001.jpg", false, 6),
+                new SafFolderScanner.Entry(
+                    "root/.pending-1767225600-IMG_0003.jpg",
+                    ".pending-1767225600-IMG_0003.jpg",
+                    false,
+                    7));
+
+    List<UploadRequest> files = new SafFolderScanner(camera).scan(TREE, "Camera", null);
+
+    assertEquals(1, files.size());
+    assertEquals("Camera/IMG_0002.jpg", files.get(0).remotePath);
+  }
+
   /** The resolver-backed lister issues one children query per directory against the provider. */
   @Test
   public void resolverLister_listsChildrenWithOneQueryPerDirectory() {

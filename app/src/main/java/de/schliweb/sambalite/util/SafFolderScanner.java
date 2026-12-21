@@ -105,6 +105,8 @@ public final class SafFolderScanner {
       List<UploadRequest> result,
       @Nullable ProgressListener progress) {
     for (Entry entry : lister.list(treeUri, documentId)) {
+      // a photo in Android's trash is not uploaded under its original name (#56)
+      if (MediaStoreFiles.isTrashedOrPending(entry.name, entry.documentId)) continue;
       String remotePath = remoteDir.isEmpty() ? entry.name : remoteDir + "/" + entry.name;
       if (entry.isDirectory) {
         scanDirectory(treeUri, entry.documentId, remotePath, result, progress);

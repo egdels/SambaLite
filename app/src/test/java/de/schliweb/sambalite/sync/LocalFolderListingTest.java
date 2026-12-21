@@ -225,4 +225,48 @@ public class LocalFolderListingTest {
     assertTrue(LocalFolderListing.list(context, folder(FOLDER)).isEmpty());
     assertEquals(1, provider.queries);
   }
+
+  /** A photo in Android's trash, which the provider names like the original, is left out (#56). */
+  @Test
+  public void trashedPhotoIsNotListedUnderItsOriginalName() throws IOException {
+    DocumentFile photo = child("root/dir/IMG_0002.jpg");
+    DocumentFile trashed = child("root/dir/.trashed-1767225600-IMG_0001.jpg");
+    DocumentFile pending = child("root/dir/.pending-1767225600-IMG_0003.jpg");
+    provider.rows.addRow(new Object[] {"root/dir/IMG_0002.jpg", "IMG_0002.jpg", "image/jpeg", 5L, 1L});
+    provider.rows.addRow(
+        new Object[] {"root/dir/.trashed-1767225600-IMG_0001.jpg", "IMG_0001.jpg", "image/jpeg", 6L, 2L});
+    provider.rows.addRow(
+        new Object[] {
+          "root/dir/.pending-1767225600-IMG_0003.jpg",
+          ".pending-1767225600-IMG_0003.jpg",
+          "image/jpeg",
+          7L,
+          3L
+        });
+
+    List<LocalFolderListing.Entry> entries =
+        LocalFolderListing.list(context, folder(FOLDER, photo, trashed, pending));
+
+    assertEquals(1, entries.size());
+    assertSame(photo, entries.get(0).file);
+  }
+
+  /** Outside a document tree the file name itself shows the trash (#56). */
+  @Test
+  public void trashedFileOutsideADocumentTreeIsNotListed() throws IOException {
+    DocumentFile photo = mock(DocumentFile.class);
+    when(photo.getUri()).thenReturn(Uri.parse("file:///sdcard/DCIM/IMG_0002.jpg"));
+    when(photo.getName()).thenReturn("IMG_0002.jpg");
+    DocumentFile trashed = mock(DocumentFile.class);
+    when(trashed.getUri())
+        .thenReturn(Uri.parse("file:///sdcard/DCIM/.trashed-1767225600-IMG_0001.jpg"));
+    when(trashed.getName()).thenReturn(".trashed-1767225600-IMG_0001.jpg");
+
+    List<LocalFolderListing.Entry> entries =
+        LocalFolderListing.list(
+            context, folder(Uri.parse("file:///sdcard/DCIM"), photo, trashed));
+
+    assertEquals(1, entries.size());
+    assertSame(photo, entries.get(0).file);
+  }
 }
