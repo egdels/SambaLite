@@ -1,0 +1,167 @@
+plugins { id 'application' }
+
+group = 'de.schliweb'
+version = providers.gradleProperty('appVersion').get()
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+tasks.named('compileJava') {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+tasks.named('compileTestJava') {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+// JavaFX for the window, SMBJ (with the AES-256 patch of the Android app) for the network. Every file
+// the build downloads has to have the checksum in gradle/verification-metadata.xml.
+def javafx = '25.0.5'
+def modules = ['base', 'graphics', 'controls']
+def platforms = ['mac-aarch64', 'mac', 'win', 'linux', 'linux-aarch64']
+def arm = System.getProperty('os.arch') in ['aarch64', 'arm64']
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def host = os.contains('mac') ? (arm ? 'mac-aarch64' : 'mac')
+        : os.contains('win') ? 'win' : (arm ? 'linux-aarch64' : 'linux')
+
+configurations { allPlatforms }
+dependencies {
+    implementation project(':smbj-patch')
+    modules.each { module ->
+        implementation "org.openjfx:javafx-$module:$javafx:$host@jar"
+        platforms.each { allPlatforms "org.openjfx:javafx-$module:$javafx:$it@jar" }
+    }
+    testImplementation 'junit:junit:4.13.2'
+}
+
+// The app runs on the class path, as SMBJ and its parts are no modules. JavaFX is put on the module
+// path, as it wants to be: in the packages it is part of the Java runtime.
+def isFx = { File f -> f.name.startsWith('javafx-') }
+def fxModules = ['--add-modules', 'javafx.controls']
+
+// Java's own door for debuggers stays shut; the app may call the system's libraries for the passwords
+// (Windows DPAPI, the macOS keychain, the Linux Secret Service).
+def jvmOptions = [
+    '-XX:+DisableAttachMechanism',
+    '-XX:MaxRAMPercentage=50',
+    '--enable-native-access=ALL-UNNAMED,javafx.graphics',
+    '-Dslf4j.internal.verbosity=ERROR', // SMBJ logs through SLF4J, which has nowhere to write to
+]
+application {
+    mainClass = 'de.schliweb.sambalite.desktop.ui.Main'
+    applicationDefaultJvmArgs = jvmOptions
+}
+tasks.named('run', JavaExec) {
+    def all = sourceSets.main.runtimeClasspath
+    classpath = all.filter { !isFx(it) }
+    jvmArgumentProviders.add({ ['--module-path', all.filter(isFx).asPath] + fxModules } as CommandLineArgumentProvider)
+    dependsOn pdfium
+    jvmArgumentProviders.add({ ["-Dsambalite.pdfium=${pdfiumLibrary.get().asFile}"] } as CommandLineArgumentProvider)
+    // -Pdata=<folder>: the app keeps its connections and transfers there, and passwords in memory only.
+    if (project.hasProperty('data')) {
+        systemProperty 'sambalite.data', project.property('data')
+    }
+}
+// PDFium, the PDF engine of Chrome, draws the previews of PDF files; the app calls it through the
+// Foreign Function & Memory API. Built by github.com/bblanchon/pdfium-binaries, checked by the
+// checksums of its releases. macOS stays on the last build for macOS 12: later ones need macOS 13.
+abstract class PdfiumFiles {
+    @Inject
+    abstract FileSystemOperations getSystem()
+
+    @Inject
+    abstract ArchiveOperations getArchives()
+}
+def pdfiumBuilds = [
+    'mac-x64'    : ['7920', '0c78b8d55a4c97e02c9bb516997253cb972739373009cf29554c959a2f6b194a'],
+    'mac-arm64'  : ['7920', 'c032aa59be58b0f12e41e76a8ef707e347b9841b0426446f646b2568d350ec4f'],
+    'win-x64'    : ['8218', 'b2618ee0062c49b784d42457f8ec9a7fa600f2068f3a3da29abed81966eae6ec'],
+    'win-arm64'  : ['8218', '72514821b33ee659bbd7715ccfdd8764130045255a3220bf3081b2181d9a16de'],
+    'linux-x64'  : ['8218', '56a043d7a70a28d990a6dad6a72c84f7587d41c5ed763c830da58e06e3fcbc3b'],
+    'linux-arm64': ['8218', '5acb4dcb2110d5e9fbaea2c8ce2b604418e3ad3a2ca56802a880ae47856d3f4a'],
+]
+def pdfiumHost = (os.contains('mac') ? 'mac' : os.contains('win') ? 'win' : 'linux') + (arm ? '-arm64' : '-x64')
+def pdfiumName = os.contains('mac') ? 'libpdfium.dylib' : os.contains('win') ? 'pdfium.dll' : 'libpdfium.so'
+def pdfiumFolder = layout.buildDirectory.dir("pdfium/$pdfiumHost")
+def pdfium = tasks.register('pdfium') {
+    def (build, sha) = pdfiumBuilds[pdfiumHost]
+    def url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$build/pdfium-${pdfiumHost}.tgz"
+    def archive = layout.buildDirectory.file("pdfium/pdfium-${pdfiumHost}-${build}.tgz")
+    def files = objects.newInstance(PdfiumFiles)
+    inputs.property('url', url)
+    inputs.property('sha', sha)
+    outputs.dir(pdfiumFolder)
+    doLast {
+        def tgz = archive.get().asFile
+        def digest = { File f -> java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
+        if (!tgz.exists() || digest(tgz) != sha) {
+            tgz.parentFile.mkdirs()
+            def part = new File(tgz.path + '.part')
+            new URI(url).toURL().withInputStream { input -> part.withOutputStream { it << input } }
+            if (digest(part) != sha) {
+                part.delete()
+                throw new GradleException("PDFium from $url has not the checksum it should have")
+            }
+            part.renameTo(tgz)
+        }
+        def out = pdfiumFolder.get().asFile
+        files.system.delete { it.delete(out) }
+        files.system.copy {
+            it.from(files.archives.tarTree(files.archives.gzip(tgz))) { one ->
+                one.include("lib/$pdfiumName", "bin/$pdfiumName", 'LICENSE', 'licenses/**', 'VERSION')
+                one.eachFile { f -> if (f.name == pdfiumName) { f.path = pdfiumName } }
+                one.includeEmptyDirs = false
+            }
+            it.into(out)
+        }
+        if (!new File(out, pdfiumName).exists()) {
+            throw new GradleException("No $pdfiumName in $tgz")
+        }
+    }
+}
+def pdfiumLibrary = pdfiumFolder.map { it.file(pdfiumName) }
+
+ext.javafx = [version: javafx, modules: modules, platforms: platforms]
+ext.pdfium = [task: pdfium, folder: pdfiumFolder, name: pdfiumName]
+ext.jvmOptions = jvmOptions
+apply from: 'packaging/packaging.gradle'
+
+// For renewing the checksums in gradle/verification-metadata.xml for all systems at once:
+// ./gradlew --write-verification-metadata sha256 resolveAll build
+tasks.register('resolveAll') {
+    def files = configurations.allPlatforms
+    doLast { println "${files.files.size()} files" }
+}
+
+test {
+    include '**/*Test.class', '**/*Trial.class'
+    def all = sourceSets.test.runtimeClasspath
+    classpath = all.filter { !isFx(it) }
+    jvmArgumentProviders.add({ ['--module-path', all.filter(isFx).asPath] + fxModules } as CommandLineArgumentProvider)
+    maxHeapSize = '1g'
+    dependsOn pdfium
+    jvmArgumentProviders.add({ ["-Dsambalite.pdfium=${pdfiumLibrary.get().asFile}"] } as CommandLineArgumentProvider)
+    testLogging { exceptionFormat = 'full'; showStandardStreams = true }
+    jvmArgs '--enable-native-access=ALL-UNNAMED,javafx.graphics', '-Dslf4j.internal.verbosity=ERROR'
+    def crashes = layout.buildDirectory.dir('reports/crash').get().asFile
+    doFirst { crashes.mkdirs() }
+    jvmArgs "-XX:ErrorFile=${crashes}/hs_err_%p.log"
+    systemProperty 'user.language', 'de'
+    // Build computers with macOS on Intel have no graphics card that JavaFX can use.
+    if (System.getenv('CI') && os.contains('mac') && !arm) {
+        systemProperty 'prism.order', 'sw'
+    }
+    // -Psmb=host:port: the tests that need a Samba server (see README.md) run against that one.
+    if (project.hasProperty('smb')) {
+        systemProperty 'smb', project.property('smb')
+        outputs.upToDateWhen { false }
+    }
+    // -Psecrets: the passwords are put into the system's keychain for real (see SecretsTest).
+    if (project.hasProperty('secrets')) {
+        systemProperty 'secrets', 'true'
+        outputs.upToDateWhen { false }
+    }
+    // -Ptrial=<folder>: the walk through the app's window leaves pictures there.
+    if (project.hasProperty('trial')) {
+        systemProperty 'trial', project.property('trial')
+        outputs.upToDateWhen { false }
+    }
+}

@@ -1,0 +1,206 @@
+// Builds the app with its own small Java runtime, for the system the build runs on:
+// ./gradlew appImage        a folder (macOS: SambaLite.app) that runs where it is
+// ./gradlew installer       .dmg, .msi or .deb; .msi needs the WiX Toolset, .deb needs fakeroot
+// ./gradlew portable        Windows: a .zip to unpack anywhere; Linux: a .tar.gz. Nothing to install.
+//
+// JavaFX goes into the runtime as modules, with its system libraries: nothing is unpacked into the
+// user's home at the first start. The app and SMBJ, which are no modules, run on the class path.
+import org.gradle.process.ExecOperations
+
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def isMac = os.contains('mac')
+def isWindows = os.contains('win')
+def exe = isWindows ? '.exe' : ''
+def jdk = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile }
+def work = layout.buildDirectory.dir('package')
+def javafxJars = configurations.runtimeClasspath.filter { it.name.startsWith('javafx-') }
+def otherJars = configurations.runtimeClasspath.filter { !it.name.startsWith('javafx-') }
+def libraries = ['.dll', '.so', '.dylib']
+// JavaFX for Windows brings files of Microsoft that Java has as well; two of a name cannot go into
+// one runtime.
+def doubles = ['api-ms-win-*.dll', 'ucrtbase.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']
+// What the app and SMBJ need of Java (jdeps --print-module-deps): java.naming and java.security.jgss
+// for Kerberos, java.sql for BouncyCastle; jdk.localedata for German dates and numbers.
+def javaModules = ['java.base', 'java.naming', 'java.security.jgss', 'java.sql', 'jdk.localedata',
+                   'javafx.controls']
+def anyJava = project.hasProperty('anyJava')
+def oldestJava = Runtime.Version.parse('25.0.5.1')
+def version = project.version.toString()
+def arch = System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'arm64' : 'x86_64'
+def mainClass = 'de.schliweb.sambalite.desktop.ui.Main'
+
+tasks.named('jar', Jar) {
+    manifest {
+        attributes('Implementation-Title': 'SambaLite', 'Implementation-Version': version)
+    }
+}
+
+abstract class Executor {
+    @Inject
+    abstract ExecOperations getOperations()
+
+    void run(List<String> command) {
+        operations.exec { it.commandLine(command) }
+    }
+}
+
+abstract class FileTool {
+    @Inject
+    abstract FileSystemOperations getSystem()
+
+    @Inject
+    abstract ArchiveOperations getArchives()
+}
+
+def jmods = tasks.register('jmods') {
+    def execute = objects.newInstance(Executor)
+    def files = objects.newInstance(FileTool)
+    inputs.files(javafxJars)
+    def out = work.map { it.dir('jmods') }
+    outputs.dir(out)
+    doLast {
+        files.system.delete { it.delete(out) }
+        out.get().asFile.mkdirs()
+        javafxJars.files.each { jar ->
+            def name = (jar.name =~ /^([a-z-]+)-[0-9]/)[0][1].replace('-', '.') // javafx-base-… → javafx.base
+            def parts = new File(temporaryDir, name)
+            files.system.delete { it.delete(parts) }
+            files.system.copy {
+                it.from(files.archives.zipTree(jar)) { one ->
+                    one.include(libraries.collect { "*$it" })
+                    one.exclude(doubles)
+                    one.into('libs')
+                }
+                it.from(files.archives.zipTree(jar)) { one ->
+                    one.exclude(libraries.collect { "*$it" } + 'META-INF/**')
+                    one.into('classes')
+                }
+                it.into(parts)
+            }
+            def command = ["${jdk.get()}/bin/jmod$exe", 'create', '--class-path', "$parts/classes"]
+            if (new File(parts, 'libs').isDirectory()) {
+                command += ['--libs', "$parts/libs"]
+            }
+            execute.run(command + ["${out.get()}/${name}.jmod"])
+        }
+    }
+}
+
+def runtime = tasks.register('runtime') {
+    def execute = objects.newInstance(Executor)
+    def files = objects.newInstance(FileTool)
+    inputs.files(jmods)
+    def own = [rootProject.file('../LICENSE'), rootProject.file('THIRD-PARTY-NOTICES.md')]
+    inputs.files(own)
+    def pdfiumFolder = project.ext.pdfium.folder
+    inputs.files(project.ext.pdfium.task)
+    def out = work.map { it.dir('runtime') }
+    outputs.dir(out)
+    def java = javaToolchains.launcherFor(project.java.toolchain).map { it.metadata.javaRuntimeVersion }
+    inputs.property('java', java)
+    inputs.property('anyJava', anyJava)
+    doLast {
+        def found = Runtime.Version.parse(java.get().replaceFirst(/-LTS$/, ''))
+        if (found < oldestJava && !anyJava) {
+            throw new GradleException("The app would get Java $found, which is out of date. "
+                    + "Install JDK $oldestJava or newer and set JAVA_HOME to it.")
+        }
+        files.system.delete { it.delete(out) }
+        execute.run([
+            "${jdk.get()}/bin/jlink$exe".toString(),
+            '--module-path', jmods.get().outputs.files.singleFile.toString(),
+            '--add-modules', javaModules.join(','),
+            '--include-locales', 'en,de',
+            '--strip-java-debug-attributes', '--no-header-files', '--no-man-pages',
+            '--output', out.get().toString(),
+        ])
+        files.system.copy {
+            it.from(own.findAll { f -> f.exists() })
+            it.into(out.get().dir('legal/sambalite'))
+        }
+        files.system.copy {
+            it.from(pdfiumFolder) { one -> one.include('LICENSE', 'licenses/**', 'VERSION') }
+            it.into(out.get().dir('legal/pdfium'))
+        }
+    }
+}
+
+// The app's .jar and SMBJ with its parts: what jpackage puts beside the runtime.
+def input = tasks.register('packageInput', Sync) {
+    from(tasks.named('jar'))
+    from(otherJars)
+    from(project.ext.pdfium.task) { include project.ext.pdfium.name } // PDFium, beside the jars
+    into(work.map { it.dir('input') })
+}
+
+def register = { String name, String type, String folder ->
+    tasks.register(name) {
+        def execute = objects.newInstance(Executor)
+        def files = objects.newInstance(FileTool)
+        inputs.files(runtime, input)
+        inputs.dir('packaging')
+        def out = layout.buildDirectory.dir(folder)
+        outputs.dir(out)
+        def jarName = tasks.named('jar').flatMap { it.archiveFileName }
+        def options = [
+            '--name', 'SambaLite',
+            '--app-version', version,
+            '--vendor', 'Schliweb',
+            '--description', isWindows ? 'SambaLite' : 'Client for SMB shares',
+            '--main-class', mainClass,
+            '--icon', file(isMac ? 'packaging/icon.icns' : isWindows ? 'packaging/icon.ico' : 'packaging/icon.png').toString(),
+        ]
+        project.ext.jvmOptions.each { options += ['--java-options', it] }
+        // jpackage puts the folder of the app's files in for $APPDIR
+        options += ['--java-options', '-Dsambalite.pdfium=$APPDIR/' + project.ext.pdfium.name]
+        if (isMac) {
+            options += ['--mac-package-identifier', 'de.schliweb.sambalite.desktop']
+        } else if (type == 'msi') {
+            // The same for every version, so that a new one replaces the old one.
+            options += ['--win-upgrade-uuid', '6F3C2A8E-5B1D-4E7A-9C42-1D8E7B3A5F60',
+                        '--win-menu', '--win-menu-group', 'Schliweb', '--win-per-user-install',
+                        '--win-shortcut-prompt']
+        } else if (type == 'deb') {
+            options += ['--license-file', rootProject.file('../LICENSE').toString(),
+                        '--linux-package-name', 'sambalite', '--linux-shortcut',
+                        '--linux-app-category', 'net', '--linux-menu-group', 'Network;FileTransfer']
+        }
+        doLast {
+            files.system.delete { it.delete(out) }
+            execute.run(["${jdk.get()}/bin/jpackage$exe".toString(), '--type', type,
+                         '--runtime-image', runtime.get().outputs.files.singleFile.toString(),
+                         '--input', input.get().destinationDir.toString(),
+                         '--main-jar', jarName.get(),
+                         '--dest', out.get().toString()] + options)
+            if (type in ['dmg', 'msi']) { // jpackage gives no system and processor in the name
+                def system = type == 'dmg' ? 'macos' : 'windows'
+                def made = out.get().file("SambaLite-${version}.$type").asFile
+                def named = out.get().file("SambaLite-${version}-$system-${arch}.$type").asFile
+                if (!made.renameTo(named)) {
+                    throw new GradleException("Cannot rename $made")
+                }
+            }
+        }
+    }
+}
+register('appImage', 'app-image', 'app')
+register('installer', isMac ? 'dmg' : isWindows ? 'msi' : 'deb', 'installer')
+
+if (isWindows) {
+    tasks.register('portable', Zip) {
+        from(tasks.named('appImage'))
+        archiveFileName = "SambaLite-$version-windows-${arch}.zip"
+        destinationDirectory = layout.buildDirectory.dir('portable')
+    }
+} else if (!isMac) {
+    tasks.register('portable', Tar) {
+        from(tasks.named('appImage'))
+        compression = Compression.GZIP
+        archiveFileName = "SambaLite-$version-linux-${arch}.tar.gz"
+        destinationDirectory = layout.buildDirectory.dir('portable')
+    }
+} else {
+    tasks.register('portable') { // a .dmg needs no installing anyway
+        doLast { println 'On macOS the .dmg is already that.' }
+    }
+}

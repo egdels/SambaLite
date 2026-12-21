@@ -1,0 +1,9 @@
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories { mavenCentral() }
+}
+rootProject.name = 'sambalite-desktop'
+
+// SMBJ with AES-256, the same as in the Android app: built from ../smbj-patch.
+include ':smbj-patch'
+project(':smbj-patch').projectDir = file('../smbj-patch')

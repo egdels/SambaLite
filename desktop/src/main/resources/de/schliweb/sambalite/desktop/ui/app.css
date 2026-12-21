@@ -1,0 +1,116 @@
+.window {
+    -brand: #1565C0; -screen: #F3F4F6; -paper: #FFFFFF; -ink: #1B1C1F; -muted: #5C6067;
+    -rule: #C9CCD1; -error: #B3261E; -hover: #E3E9F2; -selected: #B9D6FB; -folder: #E0A526;
+    -fx-base: #ECEDEF; -fx-background: -screen; -fx-control-inner-background: -paper;
+    -fx-control-inner-background-alt: #F8F9FA;
+    -fx-accent: -brand; -fx-selection-bar: -brand; -fx-selection-bar-non-focused: -selected;
+    -fx-focus-color: -brand; -fx-faint-focus-color: transparent;
+    -fx-font-size: 13px;
+    -fx-background-color: -screen;
+}
+.window:dark {
+    -brand: #8AB4F8; -screen: #1E1F22; -paper: #17181A; -ink: #DFE1E5; -muted: #9DA2AA;
+    -rule: #3C3F44; -error: #F2B8B5; -hover: #2D3036; -selected: #2F4A70; -folder: #D9A53A;
+    -fx-base: #2B2D31; -fx-control-inner-background-alt: #1B1C1F;
+    -fx-selection-bar: #3B5F95;
+}
+.window .label { -fx-text-fill: -ink; }
+.window .hyperlink { -fx-text-fill: -brand; -fx-border-color: transparent; -fx-padding: 2 3 2 3; }
+.window .menu-item:focused > .label, .window .menu-item:focused > * > .label,
+.window .menu-bar .menu-button:focused > .label, .window .menu-bar .menu-button:hover > .label,
+.window .menu-bar .menu-button:showing > .label { -fx-text-fill: -paper; }
+/* On the selection bar, which is a strong blue in both looks: white. */
+.window .table-view:focused .table-row-cell:selected .table-cell,
+.window .list-cell:selected .label, .window .list-cell:selected { -fx-text-fill: #FFFFFF; }
+/* the field of a choice box counts as selected: it keeps the text colour */
+.window .combo-box > .list-cell, .window .combo-box > .list-cell:selected { -fx-text-fill: -ink; }
+/* Without the focus the selection is pale: the text stays dark there. */
+.window .table-view .table-row-cell:selected .table-cell { -fx-text-fill: -ink; }
+.window .table-view:focused .table-row-cell:selected .table-cell { -fx-text-fill: #FFFFFF; }
+.window .text-input { -fx-prompt-text-fill: derive(-muted, 15%); }
+.window:dark .text-input { -fx-prompt-text-fill: derive(-muted, -15%); }
+
+.icon { -fx-stroke-width: 1.1; -fx-stroke-line-join: round; }
+.icon-folder { -fx-fill: -folder; -fx-stroke: derive(-folder, -25%); }
+.icon-file { -fx-fill: -paper; -fx-stroke: -muted; }
+.icon-share { -fx-fill: transparent; -fx-stroke: -muted; -fx-stroke-width: 1.4; }
+.icon-arrow { -fx-fill: -brand; -fx-stroke: transparent; }
+.table-view:focused .table-row-cell:selected .icon-file { -fx-fill: transparent; -fx-stroke: #FFFFFF; }
+.list-cell:selected .icon-share { -fx-stroke: #FFFFFF; }
+
+.connections-pane { -fx-background-color: -screen; }
+.pane-title { -fx-font-weight: bold; -fx-padding: 8 10 6 10; -fx-text-fill: -muted; }
+.pane-buttons { -fx-padding: 6 8 8 8; }
+.connections { -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0; }
+.connections .list-cell { -fx-padding: 6 10 6 10; -fx-background-color: transparent; }
+.connections .list-cell:filled:hover { -fx-background-color: -hover; }
+.connections .list-cell:selected { -fx-background-color: -fx-selection-bar; }
+.connections .list-cell:open .connection-name { -fx-font-weight: bold; }
+.connection-address { -fx-font-size: 11px; -fx-text-fill: -muted; }
+.connection-incomplete { -fx-font-size: 11px; -fx-text-fill: -error; }
+.list-cell:selected .connection-address, .list-cell:selected .connection-incomplete { -fx-text-fill: #E8EEF8; }
+
+.toolbar { -fx-padding: 6 8 6 8; -fx-background-color: -screen; -fx-border-color: transparent transparent -rule transparent; }
+.toolbar > .button { -fx-min-width: 30; }
+.toolbar > .nav { -fx-font-size: 16px; -fx-padding: 0 8 2 8; }
+.crumbs { -fx-padding: 0 6 0 6; }
+.crumb-separator { -fx-text-fill: -muted; }
+.banner { -fx-padding: 6 10 6 10; -fx-background-color: -hover; -fx-max-width: infinity; }
+.placeholder { -fx-text-fill: -muted; -fx-font-size: 14px; -fx-padding: 40; -fx-text-alignment: center; }
+.files { -fx-background-insets: 0; -fx-padding: 0; }
+.files .number, .files .table-cell.number { -fx-alignment: center-right; }
+.files .table-cell { -fx-padding: 3 6 3 6; -fx-graphic-text-gap: 7; }
+
+.transfers-bar { -fx-padding: 4 8 4 0; -fx-background-color: -screen; }
+.transfers .table-cell { -fx-padding: 2 6 2 6; -fx-graphic-text-gap: 6; }
+.transfers .progress-bar { -fx-pref-height: 12; }
+.transfers .table-cell.error { -fx-text-fill: -error; }
+
+.status { -fx-background-color: -screen; -fx-border-color: -rule transparent transparent transparent; }
+.status .label { -fx-text-fill: -muted; -fx-font-size: 12px; }
+.status .message.error, .error { -fx-text-fill: -error; }
+.security { -fx-font-size: 11px; }
+.hint { -fx-text-fill: -muted; }
+.split-pane { -fx-background-color: -rule; -fx-padding: 0; }
+.split-pane > .split-pane-divider { -fx-padding: 0 1 0 0; -fx-background-color: -rule; }
+.split-pane:vertical > .split-pane-divider { -fx-padding: 1 0 0 0; }
+
+/* Small pictures in the list: higher rows, the picture on a pale ground. */
+.files:thumbs-small .table-row-cell { -fx-cell-size: 38px; }
+.files:thumbs-medium .table-row-cell { -fx-cell-size: 70px; }
+.files:thumbs-large .table-row-cell { -fx-cell-size: 102px; }
+.files .table-cell { -fx-alignment: center-left; }
+.files .number.table-cell, .files .table-cell.number { -fx-alignment: center-right; }
+.thumb { -fx-alignment: center; }
+/* A white page on a white list: a hint of a shadow shows its edge. */
+.thumb > .image-view, .preview-content > .image-view {
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 3, 0, 0, 1);
+}
+
+/* The preview beside the list. */
+.preview { -fx-background-color: -paper; }
+.preview-name { -fx-font-weight: bold; -fx-font-size: 14px; }
+.preview-details, .preview-message { -fx-text-fill: -muted; }
+.preview-message { -fx-padding: 20; -fx-text-alignment: center; }
+.preview-content { -fx-background-color: -screen; }
+.window:dark .preview-content { -fx-background-color: #101113; }
+.preview-text { -fx-font-family: "Menlo", "Consolas", "DejaVu Sans Mono", monospace; -fx-font-size: 12px; }
+.big-icon .icon { -fx-stroke-width: 0.5; }
+.files-and-preview > .split-pane-divider { -fx-padding: 0 1 0 1; -fx-background-color: -rule; }
+
+/* Dialogs: room around the form and the buttons, sections with a heading */
+.window.dialog-pane > .content { -fx-padding: 18 22 6 22; }
+.window.dialog-pane > .button-bar > .container { -fx-padding: 14 22 18 22; }
+.form-section { -fx-font-weight: bold; -fx-text-fill: -ink; -fx-padding: 0 0 2 0; }
+.window .form-section { -fx-text-fill: -ink; }
+.explain { -fx-padding: 8 10 8 10; -fx-background-color: -hover; -fx-background-radius: 6; }
+.window .fixed { -fx-font-weight: bold; -fx-padding: 4 0 4 0; }
+
+/* A synced folder: a round badge at the bottom right of its icon, as in the Android app */
+.sync-badge {
+    -fx-background-color: -brand; -fx-background-radius: 7; -fx-text-fill: #FFFFFF;
+    -fx-font-size: 9px; -fx-font-weight: bold; -fx-padding: 0 2 0 2; -fx-min-width: 13; -fx-min-height: 13;
+    -fx-alignment: center; -fx-translate-x: 5; -fx-translate-y: 4;
+}
+.window .sync-badge { -fx-text-fill: #FFFFFF; }
+.window:dark .sync-badge { -fx-text-fill: #17181A; }
