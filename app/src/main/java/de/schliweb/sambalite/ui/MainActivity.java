@@ -127,7 +127,11 @@ public class MainActivity extends AppCompatActivity
   @Nullable private SyncConfig editSyncConfig;
 
   /** Asks once for the location in uploaded photos (#55). */
-  private final MediaLocationPrompt mediaLocationPrompt = new MediaLocationPrompt(this);
+  private final MediaLocationPrompt mediaLocationPrompt =
+      new MediaLocationPrompt(this, (action, args) -> {}); // nothing waits for the answer here
+
+  /** The next question of the start, once the notification question is answered or closed. */
+  @Nullable private Runnable afterNotificationQuestion;
 
   private final ActivityResultLauncher<android.net.Uri> pickEditSyncFolder =
       registerForActivityResult(
@@ -168,20 +172,32 @@ public class MainActivity extends AppCompatActivity
       registerForActivityResult(
           new ActivityResultContracts.RequestPermission(),
           isGranted -> {
+            Runnable then =
+                afterNotificationQuestion != null ? afterNotificationQuestion : () -> {};
+            afterNotificationQuestion = null;
             if (!isGranted) {
               // Beim ersten Mal: Rationale zeigen (falls möglich) statt direkt in Settings zu
               // springen
               if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-                showNotifRationale();
+                showNotifRationale(then);
               } else {
                 // Optional: dezente Snackbar/Dialog mit Button "In Einstellungen öffnen"
-                showGoToSettingsDialog();
+                showGoToSettingsDialog(then);
               }
+            } else {
+              then.run();
             }
           });
 
-  private void maybeRequestNotificationPermission() {
-    if (Build.VERSION.SDK_INT < 33) return;
+  /**
+   * Asks for notifications if they are off, then runs {@code then} once that question is answered
+   * or closed (right away if there is none): the questions of the start come one after the other.
+   */
+  private void maybeRequestNotificationPermission(@NonNull Runnable then) {
+    if (Build.VERSION.SDK_INT < 33) {
+      then.run();
+      return;
+    }
 
     // 1) Ist die Runtime-Permission schon erteilt?
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -192,7 +208,7 @@ public class MainActivity extends AppCompatActivity
           getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ASKED_NOTIF_ONCE, false);
 
       if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-        showNotifRationale(); // erklärt kurz & triggert danach request
+        showNotifRationale(then); // erklärt kurz & triggert danach request
       } else {
         // Erster Versuch: direkt anfragen (zeigt System-Dialog)
         if (!askedOnce) {
@@ -200,10 +216,11 @@ public class MainActivity extends AppCompatActivity
               .edit()
               .putBoolean(KEY_ASKED_NOTIF_ONCE, true)
               .apply();
+          afterNotificationQuestion = then;
           requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
         } else {
           // Wiederholt abgelehnt (oder OEM-Sonderfall): freundlich zu den Einstellungen anbieten
-          showGoToSettingsDialog();
+          showGoToSettingsDialog(then);
         }
       }
       return;
@@ -212,28 +229,35 @@ public class MainActivity extends AppCompatActivity
     // 2) Permission ist erteilt -> sind App-Notifications evtl. global aus?
     if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
       // Nicht automatisch springen – erst einen Dialog mit Button anbieten:
-      showGoToSettingsDialog();
+      showGoToSettingsDialog(then);
+    } else {
+      then.run();
     }
   }
 
   @android.annotation.SuppressLint("InlinedApi") // guarded by Build.VERSION.SDK_INT >= 33
-  private void showNotifRationale() {
+  private void showNotifRationale(@NonNull Runnable then) {
     new MaterialAlertDialogBuilder(this)
         .setTitle(R.string.permission_title_notifications)
         .setMessage(R.string.permission_explain_notifications)
         .setPositiveButton(
             android.R.string.ok,
-            (d, w) -> requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS))
-        .setNegativeButton(android.R.string.cancel, null)
+            (d, w) -> {
+              afterNotificationQuestion = then;
+              requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
+            })
+        .setNegativeButton(android.R.string.cancel, (d, w) -> then.run())
+        .setOnCancelListener(d -> then.run())
         .show();
   }
 
-  private void showGoToSettingsDialog() {
+  private void showGoToSettingsDialog(@NonNull Runnable then) {
     new MaterialAlertDialogBuilder(this)
         .setTitle(R.string.permission_title_notifications)
         .setMessage(R.string.permission_explain_notifications)
         .setPositiveButton(R.string.open_settings, (d, w) -> openAppNotificationSettings())
         .setNegativeButton(android.R.string.cancel, null)
+        .setOnDismissListener(d -> then.run())
         .show();
   }
 
@@ -279,7 +303,6 @@ public class MainActivity extends AppCompatActivity
     setContentView(R.layout.activity_main);
     LogUtils.d("MainActivity", "Content view set");
 
-    maybeRequestNotificationPermission();
     // Set up the toolbar as action bar
     androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
     if (toolbar != null) {
@@ -436,11 +459,10 @@ public class MainActivity extends AppCompatActivity
     LogUtils.d("MainActivity", "Triggering initial connections load");
     viewModel.loadConnections();
 
-    // Battery optimization check for better background performance
-    checkBatteryOptimizationOnFirstRun();
-
-    // Syncs that upload from before #55: ask once for the location in their photos
-    askMediaLocationForSyncs();
+    // The questions of the start, one after the other: notifications, battery optimization, and
+    // for syncs that upload from before #55 the location in their photos
+    maybeRequestNotificationPermission(
+        () -> checkBatteryOptimizationOnFirstRun(this::askMediaLocationForSyncs));
 
     // Debug: Check if there are already connections loaded
     if (viewModel.getConnections().getValue() != null) {
@@ -1170,7 +1192,15 @@ public class MainActivity extends AppCompatActivity
           mirrorTrashHint.setVisibility(active ? View.VISIBLE : View.GONE);
         };
     mirrorSwitch.setOnCheckedChangeListener((b, c) -> updateMirrorWarning.run());
-    directionGroup.setOnCheckedChangeListener((g, id) -> updateMirrorWarning.run());
+    directionGroup.setOnCheckedChangeListener(
+        (g, id) -> {
+          updateMirrorWarning.run();
+          // Uploading from now on: ask for the location in photos while the dialog is open, so
+          // that it is answered before the sync is saved and runs (#55)
+          if (id == R.id.radio_local_to_remote || id == R.id.radio_bidirectional) {
+            mediaLocationPrompt.askOnce("edit_sync", null);
+          }
+        });
     updateMirrorWarning.run();
 
     // Pre-fill local folder display
@@ -1282,7 +1312,6 @@ public class MainActivity extends AppCompatActivity
                     mirror,
                     mirrorUseTrash);
                 EnhancedUIUtils.showInfo(this, getString(R.string.sync_config_updated));
-                mediaLocationPrompt.askOnceFor(direction);
                 return;
               }
 
@@ -1295,7 +1324,6 @@ public class MainActivity extends AppCompatActivity
 
               viewModel.updateSyncConfig(config);
               EnhancedUIUtils.showInfo(this, getString(R.string.sync_config_updated));
-              mediaLocationPrompt.askOnceFor(direction);
             })
         .setNegativeButton(R.string.cancel, null)
         .setOnDismissListener(
@@ -1305,6 +1333,10 @@ public class MainActivity extends AppCompatActivity
               viewModel.getConnections().removeObserver(connectionObserver);
             })
         .show();
+    // A sync that uploads already: answered before Save, if not answered at the start (#55)
+    if (MediaLocationPrompt.uploads(config.getDirection())) {
+      mediaLocationPrompt.askOnce("edit_sync", null);
+    }
   }
 
   /**
@@ -2555,37 +2587,29 @@ public class MainActivity extends AppCompatActivity
 
   /**
    * Asks once for the location in photos when a sync uploads (#55): a sync runs in the background,
-   * where Android cannot ask. Not while another question of the start is due, then at a later
-   * start.
+   * where Android cannot ask. Comes after the other questions of the start.
    */
   private void askMediaLocationForSyncs() {
-    if (!MediaLocationPrompt.isToBeAsked(this)) return;
-    if (BatteryOptimizationUtils.shouldShowBatteryOptimizationDialog(this)) return;
-    if (Build.VERSION.SDK_INT >= 33
-        && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) {
-      return;
+    if (isFinishing() || isDestroyed() || !MediaLocationPrompt.isToBeAsked(this)) return;
+    if (MediaLocationPrompt.uploads(
+        new de.schliweb.sambalite.sync.SyncRepository(this).getAllSyncConfigs())) {
+      mediaLocationPrompt.askOnce("syncs", null);
     }
-    findViewById(android.R.id.content)
-        .postDelayed(
-            () -> {
-              if (isFinishing() || isDestroyed()) return;
-              mediaLocationPrompt.askOnceFor(
-                  new de.schliweb.sambalite.sync.SyncRepository(this).getAllSyncConfigs());
-            },
-            1500);
   }
 
-  /** Checks battery optimization settings on first app start */
-  private void checkBatteryOptimizationOnFirstRun() {
+  /**
+   * Checks battery optimization settings on first app start, then runs {@code then} once that
+   * question is closed (right away if there is none).
+   */
+  private void checkBatteryOptimizationOnFirstRun(@NonNull Runnable then) {
     if (BatteryOptimizationUtils.shouldShowBatteryOptimizationDialog(this)) {
       // Show dialog only after short delay so MainActivity is fully loaded
       findViewById(android.R.id.content)
           .postDelayed(
-              () -> {
-                BatteryOptimizationUtils.requestBatteryOptimizationExemption(this);
-              },
+              () -> BatteryOptimizationUtils.requestBatteryOptimizationExemption(this, then),
               2000); // 2 seconds delay
+    } else {
+      then.run();
     }
   }
 }

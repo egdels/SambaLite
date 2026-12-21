@@ -47,7 +47,7 @@ import de.schliweb.sambalite.sync.db.FileSyncState;
 import de.schliweb.sambalite.sync.db.SyncStateStore;
 import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
-import de.schliweb.sambalite.util.MediaLocation;
+import de.schliweb.sambalite.util.MediaStoreFiles;
 import de.schliweb.sambalite.util.SmbClientConfigs;
 import de.schliweb.sambalite.util.StorageCapabilityResolver;
 import de.schliweb.sambalite.util.TimestampCapability;
@@ -771,6 +771,10 @@ public class FolderSyncWorker extends Worker {
         boolean isDirectory =
             (remoteFile.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue())
                 != 0;
+        // A photo from Android's trash or one still being written, uploaded before #56 or by
+        // another device: downloaded into a media folder it would clash with the hidden file of
+        // that name, or be taken by Android for expired trash and removed, on every run.
+        if (!isDirectory && MediaStoreFiles.isTrashedOrPending(name)) continue;
 
         if (isDirectory) {
           LocalFolderListing.Entry localSubDirEntry =
@@ -1042,8 +1046,8 @@ public class FolderSyncWorker extends Worker {
             SMB2CreateDisposition.FILE_OVERWRITE_IF,
             null)) {
 
-      // with the location in photos and videos, if the app may read it (#55)
-      try (InputStream is = MediaLocation.open(getApplicationContext(), localFile.getUri());
+      try (InputStream is =
+              getApplicationContext().getContentResolver().openInputStream(localFile.getUri());
           OutputStream os = remoteFile.getOutputStream()) {
 
         if (is == null) {
@@ -2229,6 +2233,7 @@ public class FolderSyncWorker extends Worker {
       if (isTrashAtRoot(name, prefix)) continue;
       boolean isDir =
           (entry.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue()) != 0;
+      if (!isDir && MediaStoreFiles.isTrashedOrPending(name)) continue; // never downloaded (#56)
       String rel = prefix.isEmpty() ? name : prefix + "/" + name;
       out.add(rel);
       if (isDir) {

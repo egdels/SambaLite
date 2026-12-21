@@ -9,6 +9,7 @@
  */
 package de.schliweb.sambalite.ui;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -16,15 +17,25 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Application;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.test.core.app.ApplicationProvider;
 import de.schliweb.sambalite.sync.SyncConfig;
 import de.schliweb.sambalite.sync.SyncDirection;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
 
 /** Tests when the user is asked for the location in uploaded photos (#55). */
 @RunWith(RobolectricTestRunner.class)
@@ -51,7 +62,7 @@ public class MediaLocationPromptTest {
 
     app.getSharedPreferences("media_location", Context.MODE_PRIVATE)
         .edit()
-        .putBoolean("asked", true)
+        .putBoolean(MediaLocationPrompt.KEY_ANSWERED, true)
         .commit();
 
     assertFalse(MediaLocationPrompt.isToBeAsked(app));
@@ -72,5 +83,106 @@ public class MediaLocationPromptTest {
         MediaLocationPrompt.uploads(
             List.of(sync(SyncDirection.REMOTE_TO_LOCAL), sync(SyncDirection.LOCAL_TO_REMOTE))));
     assertTrue(MediaLocationPrompt.uploads(List.of(sync(SyncDirection.BIDIRECTIONAL))));
+  }
+  /** An activity with a prompt, as the app's activities create it. */
+  public static class Host extends AppCompatActivity {
+    static final List<String> answered = new ArrayList<>();
+    MediaLocationPrompt prompt;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      setTheme(com.google.android.material.R.style.Theme_Material3_DayNight);
+      super.onCreate(savedInstanceState);
+      prompt =
+          new MediaLocationPrompt(
+              this, (action, args) -> answered.add(action + ":" + args.getString("x")));
+    }
+  }
+
+  private static Bundle args(String x) {
+    Bundle b = new Bundle();
+    b.putString("x", x);
+    return b;
+  }
+
+  private static AlertDialog shownDialog() {
+    ShadowLooper.idleMainLooper();
+    return (AlertDialog) ShadowDialog.getLatestDialog();
+  }
+
+  @Test
+  public void withNothingToAskTheActionRunsAtOnce() {
+    Host.answered.clear();
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION);
+    Host host = Robolectric.buildActivity(Host.class).setup().get();
+
+    host.prompt.askOnce("upload", args("a"));
+
+    assertEquals(List.of("upload:a"), Host.answered);
+  }
+
+  @Test
+  public void notNowGoesOnWithTheUploadAndIsNotAskedAgain() {
+    Host.answered.clear();
+    Host host = Robolectric.buildActivity(Host.class).setup().get();
+
+    host.prompt.askOnce("upload", args("a"));
+    assertTrue(Host.answered.isEmpty());
+    shownDialog().getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+
+    assertEquals(List.of("upload:a"), Host.answered);
+    assertFalse(MediaLocationPrompt.isToBeAsked(app));
+  }
+
+  @Test
+  public void aFinishingActivityGoesOnWithoutAskingOrLooping() {
+    Host.answered.clear();
+    Host host = Robolectric.buildActivity(Host.class).setup().get();
+    host.finish();
+
+    host.prompt.askOnce("sync", args("s"));
+
+    assertEquals(List.of("sync:s"), Host.answered);
+  }
+
+  @Test
+  public void theQuestionAndItsActionSurviveARotatedScreen() {
+    Host.answered.clear();
+    ActivityController<Host> controller = Robolectric.buildActivity(Host.class).setup();
+    controller.get().prompt.askOnce("sync", args("s"));
+    ShadowLooper.idleMainLooper();
+
+    controller.recreate();
+    // Not answered yet: the explanation is there again, and nothing ran
+    assertTrue(Host.answered.isEmpty());
+    assertTrue(MediaLocationPrompt.isToBeAsked(app));
+    shownDialog().getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+
+    assertEquals(List.of("sync:s"), Host.answered);
+  }
+
+  @Test
+  public void theAnswerOfAndroidsQuestionReachesTheNewActivity() {
+    Host.answered.clear();
+    ActivityController<Host> controller = Robolectric.buildActivity(Host.class).setup();
+    controller.get().prompt.askOnce("sync", args("s"));
+    shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    int requestCode = shadowOf(controller.get()).getLastRequestedPermission().requestCode;
+
+    controller.recreate(); // rotated while Android asks
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION);
+    controller
+        .get()
+        .onRequestPermissionsResult(
+            requestCode,
+            new String[] {Manifest.permission.ACCESS_MEDIA_LOCATION},
+            new int[] {PackageManager.PERMISSION_GRANTED});
+    ShadowLooper.idleMainLooper();
+
+    assertEquals(List.of("sync:s"), Host.answered);
+    assertFalse(MediaLocationPrompt.isToBeAsked(app));
   }
 }

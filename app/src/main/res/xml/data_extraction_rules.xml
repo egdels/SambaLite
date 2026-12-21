@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup and device transfer from Android 12. Whether the user answered the question about the
+     location in photos (#55) belongs to this device: on a new one the permission may not come
+     along, and the question is to come again. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="media_location.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="media_location.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -21,6 +21,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.IntentCompat;
+import androidx.core.os.BundleCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
@@ -987,7 +988,7 @@ public class FileBrowserActivity extends AppCompatActivity
 
     activityResultController = new ActivityResultController(this, uiState, inputController);
     // registers for an activity result, so it is made while the activity is created
-    mediaLocationPrompt = new MediaLocationPrompt(this);
+    mediaLocationPrompt = new MediaLocationPrompt(this, this::onMediaLocationAnswered);
 
     // ServiceController removed; BackgroundSmbManager handles service binding internally.
 
@@ -1024,12 +1025,12 @@ public class FileBrowserActivity extends AppCompatActivity
         new DialogController.UploadCallback() {
           @Override
           public void onFileUploadRequested() {
-            mediaLocationPrompt.askOnce(activityResultController::selectFileToUpload);
+            mediaLocationPrompt.askOnce(ASK_UPLOAD_FILES, null);
           }
 
           @Override
           public void onFolderContentsUploadRequested() {
-            mediaLocationPrompt.askOnce(activityResultController::selectFolderToUpload);
+            mediaLocationPrompt.askOnce(ASK_UPLOAD_FOLDER, null);
           }
         });
 
@@ -2124,6 +2125,38 @@ public class FileBrowserActivity extends AppCompatActivity
    */
   private static final int MAX_SYNC_CONFIGS = 25;
 
+  private static final String ASK_UPLOAD_FILES = "upload_files";
+  private static final String ASK_UPLOAD_FOLDER = "upload_folder";
+  private static final String ASK_SYNC_SETUP = "sync_setup";
+
+  /** Continues what waited for the answer about the location in photos (#55). */
+  private void onMediaLocationAnswered(@NonNull String action, @NonNull Bundle args) {
+    switch (action) {
+      case ASK_UPLOAD_FILES:
+        activityResultController.selectFileToUpload();
+        break;
+      case ASK_UPLOAD_FOLDER:
+        activityResultController.selectFolderToUpload();
+        break;
+      case ASK_SYNC_SETUP:
+        // The setup of the dialog, kept with the question: a new instance of this activity (a
+        // rotated screen) has lost it in uiState.
+        uiState.setSyncFolderUri(BundleCompat.getParcelable(args, "folderUri", Uri.class));
+        uiState.setSyncFolderDisplayName(args.getString("folderName"));
+        uiState.setEditingSyncConfigId(args.getString("editingId"));
+        saveSyncSetupAndClose(
+            SyncDirection.valueOf(args.getString("direction")),
+            args.getInt("interval"),
+            args.getString("remotePath"),
+            args.getBoolean("wifiOnly"),
+            args.getBoolean("mirror"),
+            args.getBoolean("mirrorUseTrash"));
+        break;
+      default:
+        LogUtils.w("FileBrowserActivity", "Unknown media location action: " + action);
+    }
+  }
+
   /** Handles the sync setup confirmation from the dialog. */
   void handleSyncSetupConfirmed(
       SyncDirection direction,
@@ -2134,13 +2167,30 @@ public class FileBrowserActivity extends AppCompatActivity
       boolean mirrorUseTrash) {
     // A sync that uploads runs in the background, where Android cannot ask for the location in
     // photos: ask before it is saved and its first run starts (#55)
-    if (direction != SyncDirection.REMOTE_TO_LOCAL && MediaLocationPrompt.isToBeAsked(this)) {
-      mediaLocationPrompt.askOnce(
-          () ->
-              handleSyncSetupConfirmed(
-                  direction, intervalMinutes, remotePath, wifiOnly, mirror, mirrorUseTrash));
+    if (MediaLocationPrompt.uploads(direction) && MediaLocationPrompt.isToBeAsked(this)) {
+      Bundle args = new Bundle();
+      args.putParcelable("folderUri", uiState.getSyncFolderUri());
+      args.putString("folderName", uiState.getSyncFolderDisplayName());
+      args.putString("editingId", uiState.getEditingSyncConfigId());
+      args.putString("direction", direction.name());
+      args.putInt("interval", intervalMinutes);
+      args.putString("remotePath", remotePath);
+      args.putBoolean("wifiOnly", wifiOnly);
+      args.putBoolean("mirror", mirror);
+      args.putBoolean("mirrorUseTrash", mirrorUseTrash);
+      mediaLocationPrompt.askOnce(ASK_SYNC_SETUP, args);
       return;
     }
+    saveSyncSetupAndClose(direction, intervalMinutes, remotePath, wifiOnly, mirror, mirrorUseTrash);
+  }
+
+  private void saveSyncSetupAndClose(
+      SyncDirection direction,
+      int intervalMinutes,
+      String remotePath,
+      boolean wifiOnly,
+      boolean mirror,
+      boolean mirrorUseTrash) {
     try {
       saveSyncSetup(direction, intervalMinutes, remotePath, wifiOnly, mirror, mirrorUseTrash);
     } finally {

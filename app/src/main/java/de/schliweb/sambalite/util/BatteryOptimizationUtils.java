@@ -44,8 +44,19 @@ public class BatteryOptimizationUtils {
 
   /** Zeigt einen Dialog zur Anfrage der Battery Optimization Ausnahme */
   public static void requestBatteryOptimizationExemption(@NonNull FragmentActivity activity) {
+    requestBatteryOptimizationExemption(activity, () -> {});
+  }
+
+  /**
+   * Shows the dialog asking for the battery optimization exemption, then runs {@code onClosed} once
+   * it is closed (right away when it is not shown), so that the next question of the start does not
+   * lie on top of it.
+   */
+  public static void requestBatteryOptimizationExemption(
+      @NonNull FragmentActivity activity, @NonNull Runnable onClosed) {
     if (isIgnoringBatteryOptimizations(activity)) {
       LogUtils.d(TAG, "App is already ignoring battery optimizations");
+      onClosed.run();
       return;
     }
 
@@ -60,7 +71,11 @@ public class BatteryOptimizationUtils {
         LayoutInflater.from(activity).inflate(R.layout.dialog_battery_optimization, null, false);
 
     AlertDialog dialog =
-        new MaterialAlertDialogBuilder(activity).setView(dialogView).setCancelable(true).show();
+        new MaterialAlertDialogBuilder(activity)
+            .setView(dialogView)
+            .setCancelable(true)
+            .setOnDismissListener(d -> onClosed.run())
+            .show();
 
     dialogView
         .findViewById(R.id.button_open_settings)

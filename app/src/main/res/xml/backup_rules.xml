@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup up to Android 11. Whether the user answered the question about the location in photos
+     (#55) belongs to this device: on a new one the permission may not come along, and the question
+     is to come again. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="media_location.xml" />
+</full-backup-content>

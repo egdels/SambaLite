@@ -76,7 +76,9 @@ public class ShareReceiverActivity extends AppCompatActivity {
   private boolean handedOff = false;
 
   /** Asks once for the location in uploaded photos (#55). */
-  private final MediaLocationPrompt mediaLocationPrompt = new MediaLocationPrompt(this);
+  private final MediaLocationPrompt mediaLocationPrompt =
+      new MediaLocationPrompt(
+          this, (action, args) -> showShareConfirmation(args.getString("folder")));
 
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -244,13 +246,20 @@ public class ShareReceiverActivity extends AppCompatActivity {
   }
 
   private void showShareDialog(String currentFolder) {
+    // Ask for the location in photos first, before the upload is confirmed: leaving the app during
+    // the question then loses no confirmed upload (#55)
+    Bundle args = new Bundle();
+    args.putString("folder", currentFolder);
+    mediaLocationPrompt.askOnce("share", args);
+  }
+
+  private void showShareConfirmation(String currentFolder) {
     LogUtils.d(TAG, "Confirming share upload for folder: " + currentFolder);
     dialogController.showShareUploadConfirmationDialog(
         shareUris.size(),
         currentFolder,
         temporaryAccessHint(),
-        // asks once for the location in the photos first (#55)
-        () -> mediaLocationPrompt.askOnce(this::uploadShared),
+        this::uploadShared,
         () -> {
           // Show connection selection dialog, then open FileBrowserActivity for folder browsing
           showConnectionSelectionForFolderChange();

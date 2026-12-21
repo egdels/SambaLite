@@ -133,15 +133,42 @@ public class FolderSyncWorkerPortTest {
   }
 
   private void saveConfig(String remotePath) {
+    saveConfig(remotePath, SyncDirection.LOCAL_TO_REMOTE);
+  }
+
+  private void saveConfig(String remotePath, SyncDirection direction) {
     SyncConfig config = new SyncConfig();
     config.setId("config1");
     config.setConnectionId("conn1");
     config.setEnabled(true);
-    config.setDirection(SyncDirection.LOCAL_TO_REMOTE);
+    config.setDirection(direction);
     config.setLocalFolderUri(LOCAL_TREE.toString());
     config.setLocalFolderDisplayName("Local");
     config.setRemotePath(remotePath);
     new SyncRepository(context).saveSyncConfig(config);
+  }
+
+  /**
+   * Issue #56: a photo from Android's trash that reached the server before (or from another device)
+   * is not downloaded into the local media folder again.
+   */
+  @Test
+  public void doWork_doesNotDownloadPhotosFromAndroidsTrash() throws Exception {
+    samba.execInContainer(
+        "sh",
+        "-c",
+        "mkdir -p /testshare/cam && echo a > /testshare/cam/.trashed-1767225600-IMG_1.jpg"
+            + " && echo b > /testshare/cam/.pending-1767225600-IMG_2.jpg"
+            + " && echo c > /testshare/cam/IMG_3.jpg && chmod -R 777 /testshare/cam");
+    saveConnection(samba.getPort());
+    saveConfig("/cam", SyncDirection.REMOTE_TO_LOCAL);
+
+    EmptyFolderProvider.created.clear();
+
+    runWorker();
+
+    // The ordinary photo was to be created (the test folder takes no files), the others never
+    assertEquals(List.of("IMG_3.jpg"), EmptyFolderProvider.created);
   }
 
   private ListenableWorker.Result runWorker() {
@@ -209,6 +236,17 @@ public class FolderSyncWorkerPortTest {
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
       return 0;
+    }
+
+    /** Names of the files the sync asked to create; none is created. */
+    static final List<String> created = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    @Override
+    public android.os.Bundle call(String method, String arg, android.os.Bundle extras) {
+      if (extras != null && extras.containsKey(Document.COLUMN_DISPLAY_NAME)) {
+        created.add(extras.getString(Document.COLUMN_DISPLAY_NAME));
+      }
+      return null;
     }
   }
 }
