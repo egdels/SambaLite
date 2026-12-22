@@ -31,6 +31,7 @@ import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 /** Sets up a connection, or changes one: server, share, credentials, security. */
@@ -131,6 +132,11 @@ final class ConnectionDialog extends Dialog<ConnectionDialog.Result> {
         message.setWrapText(true);
         message.getStyleClass().add("hint");
         message.setMaxWidth(Forms.FIELDS);
+        // A message that comes when the window is open takes no width from the button: it goes on
+        // more lines instead, and the row grows with it.
+        test.setMinWidth(Region.USE_PREF_SIZE);
+        message.setMinWidth(0);
+        message.setMinHeight(Region.USE_PREF_SIZE);
         HBox testing = new HBox(10, test, message);
         testing.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         HBox.setHgrow(message, Priority.ALWAYS);

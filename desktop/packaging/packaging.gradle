@@ -44,6 +44,37 @@ abstract class Executor {
     }
 }
 
+// macOS knows an app for the local network by the UUID of its executable (Apple's TN3179), not by
+// its bundle identifier. jpackage's launcher is the same file in every app made with a JDK, with the
+// same UUID: macOS takes SambaLite for any other such app and gives it that app's answer, or asks
+// in that app's name. SambaLite's launcher gets a UUID of its own, the same in every version, so
+// that the answer of the user stays with an update.
+class MachO {
+    static void ownUuid(File executable, UUID uuid) {
+        byte[] bytes = executable.bytes
+        def b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (b.getInt(0) != (int) 0xfeedfacfL) {
+            throw new GradleException("$executable is no 64-bit Mach-O file of one processor")
+        }
+        int commands = b.getInt(16)
+        int at = 32 // after the header of a 64-bit Mach-O file
+        boolean done = false
+        for (int i = 0; i < commands; i++) {
+            if (b.getInt(at) == 0x1b) { // LC_UUID: cmd, cmdsize, then the 16 bytes
+                def own = java.nio.ByteBuffer.allocate(16)
+                        .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+                System.arraycopy(own, 0, bytes, at + 8, 16)
+                done = true
+            }
+            at += b.getInt(at + 4)
+        }
+        if (!done) {
+            throw new GradleException("$executable has no LC_UUID")
+        }
+        executable.bytes = bytes
+    }
+}
+
 abstract class FileTool {
     @Inject
     abstract FileSystemOperations getSystem()
@@ -139,6 +170,9 @@ def register = { String name, String type, String folder ->
         def files = objects.newInstance(FileTool)
         inputs.files(runtime, input)
         inputs.dir('packaging')
+        // macOS: packaging/Icon.java draws icon.icns, in a tile that macOS takes for an app's
+        def icon = file(isMac ? 'packaging/icon.icns' : isWindows ? 'packaging/icon.ico' : 'packaging/icon.png')
+        inputs.file(icon)
         def out = layout.buildDirectory.dir(folder)
         outputs.dir(out)
         def jarName = tasks.named('jar').flatMap { it.archiveFileName }
@@ -148,13 +182,15 @@ def register = { String name, String type, String folder ->
             '--vendor', 'Schliweb',
             '--description', isWindows ? 'SambaLite' : 'Client for SMB shares',
             '--main-class', mainClass,
-            '--icon', file(isMac ? 'packaging/icon.icns' : isWindows ? 'packaging/icon.ico' : 'packaging/icon.png').toString(),
+            '--icon', icon.toString(),
         ]
         project.ext.jvmOptions.each { options += ['--java-options', it] }
         // jpackage puts the folder of the app's files in for $APPDIR
         options += ['--java-options', '-Dsambalite.pdfium=$APPDIR/' + project.ext.pdfium.name]
         if (isMac) {
-            options += ['--mac-package-identifier', 'de.schliweb.sambalite.desktop']
+            options += ['--mac-package-identifier', 'de.schliweb.sambalite.desktop',
+                        // Info.plist with the keys for the local network (macOS 15 and newer)
+                        '--resource-dir', file('packaging/macos').toString()]
         } else if (type == 'msi') {
             // The same for every version, so that a new one replaces the old one.
             options += ['--win-upgrade-uuid', '6F3C2A8E-5B1D-4E7A-9C42-1D8E7B3A5F60',
@@ -165,13 +201,33 @@ def register = { String name, String type, String folder ->
                         '--linux-package-name', 'sambalite', '--linux-shortcut',
                         '--linux-app-category', 'net', '--linux-menu-group', 'Network;FileTransfer']
         }
+        // macOS: the .dmg is made of the app of appImage, which has the launcher with its own UUID
+        def fromImage = isMac && type == 'dmg'
+        def bundle = layout.buildDirectory.dir('app').map { it.dir('SambaLite.app') }
+        if (fromImage) {
+            inputs.files(tasks.named('appImage'))
+        }
+        def uuid = UUID.nameUUIDFromBytes("de.schliweb.sambalite.desktop/$arch".getBytes('UTF-8'))
         doLast {
             files.system.delete { it.delete(out) }
-            execute.run(["${jdk.get()}/bin/jpackage$exe".toString(), '--type', type,
-                         '--runtime-image', runtime.get().outputs.files.singleFile.toString(),
-                         '--input', input.get().destinationDir.toString(),
-                         '--main-jar', jarName.get(),
-                         '--dest', out.get().toString()] + options)
+            if (fromImage) {
+                execute.run(["${jdk.get()}/bin/jpackage".toString(), '--type', type,
+                             '--app-image', bundle.get().toString(),
+                             '--name', 'SambaLite', '--app-version', version,
+                             '--dest', out.get().toString()])
+            } else {
+                execute.run(["${jdk.get()}/bin/jpackage$exe".toString(), '--type', type,
+                             '--runtime-image', runtime.get().outputs.files.singleFile.toString(),
+                             '--input', input.get().destinationDir.toString(),
+                             '--main-jar', jarName.get(),
+                             '--dest', out.get().toString()] + options)
+            }
+            if (isMac && type == 'app-image') {
+                def app = bundle.get().asFile
+                MachO.ownUuid(new File(app, 'Contents/MacOS/SambaLite'), uuid)
+                // the change broke the signature jpackage gave: sign anew, ad hoc as before
+                execute.run(['codesign', '--force', '--sign', '-', app.toString()])
+            }
             if (type in ['dmg', 'msi']) { // jpackage gives no system and processor in the name
                 def system = type == 'dmg' ? 'macos' : 'windows'
                 def made = out.get().file("SambaLite-${version}.$type").asFile

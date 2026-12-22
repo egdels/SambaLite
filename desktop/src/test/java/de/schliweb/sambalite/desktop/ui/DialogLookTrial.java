@@ -90,6 +90,32 @@ public class DialogLookTrial extends Trial {
             return c;
         });
         shown("30-connection-real", d);
+        // a long message, as after a scan, in the open window beside "Test connection": both whole,
+        // the message on more lines
+        ConnectionDialog m = get(() -> {
+            ConnectionDialog c = new ConnectionDialog(window, null, false);
+            window.dress(c);
+            ((Stage) c.getDialogPane().getScene().getWindow()).setOpacity(0);
+            c.show();
+            return c;
+        });
+        idle2();
+        // a failure as long as they come: four lines
+        run(() -> m.message.setText(Texts.text("connection.scan.none") + " " + Texts.text("connection.scan.none")
+                + " " + Texts.text("connection.scan.none")));
+        idle2();
+        run(() -> {
+            picture("32-connection-message", m.getDialogPane().getScene().snapshot(null));
+            List<String> cut = cut(m.getDialogPane());
+            org.junit.Assert.assertTrue("32-connection-message: cut " + cut, cut.isEmpty());
+            // and all of it above the buttons, inside the window
+            javafx.scene.Node buttons = m.getDialogPane().lookup(".button-bar");
+            double textBottom = m.message.localToScene(m.message.getBoundsInLocal()).getMaxY();
+            double buttonsTop = buttons.localToScene(buttons.getBoundsInLocal()).getMinY();
+            org.junit.Assert.assertTrue("32-connection-message: under the buttons " + textBottom + " > " + buttonsTop,
+                    textBottom <= buttonsTop);
+            m.close();
+        });
         SyncDialog s = get(() -> {
             SyncDialog c = new SyncDialog(window, nas, "Musik/Neu", null);
             window.dress(c);
