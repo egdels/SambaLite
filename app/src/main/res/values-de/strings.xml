@@ -478,8 +478,19 @@
         <item quantity="other">%1$d / %2$d Hosts gescannt</item>
     </plurals>
     <string name="open_file">Öffnen</string>
+    <string name="open_stream">Stream öffnen</string>
     <string name="no_app_to_open_file">Keine App zum Öffnen dieser Datei gefunden</string>
+    <string name="no_app_to_stream_file">Keine App gefunden, um diesen Stream abzuspielen</string>
     <string name="opening_file">Öffne %s…</string>
+    <string name="preparing_stream">Stream wird vorbereitet: %1$s…</string>
+    <string name="open_stream_with">Video abspielen mit</string>
+    <string name="stream_channel_name">Video-Streaming</string>
+    <string name="stream_channel_description">Zeigt an, wenn ein Video gestreamt wird</string>
+    <string name="streaming_notification_title">Streame %1$s</string>
+    <string name="streaming_notification_text">Zum Zurückkehren zu SambaLite tippen</string>
+    <string name="stream_stop">Stopp</string>
+    <string name="stream_service_start_failed">Der Streaming-Dienst konnte nicht gestartet werden</string>
+    <string name="stream_service_ended">Der Streaming-Dienst wurde beendet</string>
     <string name="rename_subtitle">Geben Sie einen neuen Namen ein</string>
     <string name="search_subtitle">Dateien und Ordner suchen</string>
     <string name="sort_subtitle">Wählen Sie die Sortierung Ihrer Dateien</string>

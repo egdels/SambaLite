@@ -50,6 +50,7 @@ The app is aimed at tech-savvy users seeking a slim, transparent solution who va
 - Delete files/folders (with confirmation dialog)
 - Rename files/folders
 - Open files with external app (ACTION_VIEW intent)
+- Stream video files directly from the share to an external player without downloading them first
 - Show file properties (name, size, type, path, modification date)
 
 ### 4.4. Settings

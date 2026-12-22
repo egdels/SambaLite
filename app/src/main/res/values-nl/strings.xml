@@ -478,8 +478,19 @@
         <item quantity="other">%1$d / %2$d hosts gescand</item>
     </plurals>
     <string name="open_file">Openen</string>
+    <string name="open_stream">Stream openen</string>
     <string name="no_app_to_open_file">Geen app gevonden om dit bestand te openen</string>
+    <string name="no_app_to_stream_file">Geen app gevonden om deze stream af te spelen</string>
     <string name="opening_file">Openen van %s…</string>
+    <string name="preparing_stream">Stream wordt voorbereid: %1$s…</string>
+    <string name="open_stream_with">Video afspelen met</string>
+    <string name="stream_channel_name">Videostreaming</string>
+    <string name="stream_channel_description">Toont wanneer een video wordt gestreamd</string>
+    <string name="streaming_notification_title">Streamen van %1$s</string>
+    <string name="streaming_notification_text">Tik om terug te keren naar SambaLite</string>
+    <string name="stream_stop">Stoppen</string>
+    <string name="stream_service_start_failed">De streamingdienst kon niet worden gestart</string>
+    <string name="stream_service_ended">De streamingdienst is gestopt</string>
     <string name="rename_subtitle">Voer een nieuwe naam in</string>
     <string name="search_subtitle">Bestanden en mappen zoeken</string>
     <string name="sort_subtitle">Kies hoe u uw bestanden wilt ordenen</string>

@@ -517,8 +517,19 @@
     </plurals>
     <string name="search_type">Szukaj według</string>
     <string name="open_file">Otwórz</string>
+    <string name="open_stream">Otwórz strumień</string>
     <string name="no_app_to_open_file">Nie znaleziono aplikacji do otwarcia tego pliku</string>
+    <string name="no_app_to_stream_file">Nie znaleziono aplikacji do odtworzenia tego strumienia</string>
     <string name="opening_file">Otwieranie %s…</string>
+    <string name="preparing_stream">Przygotowywanie strumienia: %1$s…</string>
+    <string name="open_stream_with">Odtwórz wideo za pomocą</string>
+    <string name="stream_channel_name">Strumieniowanie wideo</string>
+    <string name="stream_channel_description">Pokazuje, gdy wideo jest strumieniowane</string>
+    <string name="streaming_notification_title">Strumieniowanie %1$s</string>
+    <string name="streaming_notification_text">Dotknij, aby wrócić do SambaLite</string>
+    <string name="stream_stop">Zatrzymaj</string>
+    <string name="stream_service_start_failed">Nie udało się uruchomić usługi strumieniowania</string>
+    <string name="stream_service_ended">Usługa strumieniowania została zatrzymana</string>
     <string name="rename_subtitle">Wprowadź nową nazwę</string>
     <string name="search_subtitle">Szukaj plików i folderów</string>
     <string name="sort_subtitle">Wybierz sposób organizacji plików</string>

@@ -36,6 +36,7 @@ import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.di.AppComponent;
 import de.schliweb.sambalite.security.AccessGate;
 import de.schliweb.sambalite.security.BiometricAuthHelper;
+import de.schliweb.sambalite.stream.MediaStreamManager;
 import de.schliweb.sambalite.sync.SyncConfig;
 import de.schliweb.sambalite.sync.SyncDirection;
 import de.schliweb.sambalite.sync.SyncManager;
@@ -72,6 +73,7 @@ public class FileBrowserActivity extends AppCompatActivity
   private static final String EXTRA_DIRECTORY_PATH = "extra_directory_path";
   private static final String EXTRA_FROM_UPLOAD_NOTIFICATION = "extra_from_upload_notification";
   private static final String EXTRA_FROM_DOWNLOAD_NOTIFICATION = "extra_from_download_notification";
+  private static final String EXTRA_FROM_STREAM_NOTIFICATION = "extra_from_stream_notification";
   private static final String EXTRA_FROM_SHARE_UPLOAD = "extra_from_share_upload";
   private static final String EXTRA_SHARE_URIS = "extra_share_uris";
   private static final String EXTRA_FOLDER_PICKER_MODE = "extra_folder_picker_mode";
@@ -89,6 +91,11 @@ public class FileBrowserActivity extends AppCompatActivity
   private SyncRunState syncRunState = SyncRunState.from(null);
 
   @Inject SmbRepository smbRepository;
+
+  @Inject MediaStreamManager mediaStreamManager;
+
+  /** Request id of a video stream currently being prepared, or -1. */
+  long pendingStreamRequestId = -1;
 
   private ThumbnailManager thumbnailManager;
 
@@ -310,6 +317,21 @@ public class FileBrowserActivity extends AppCompatActivity
     intent.putExtra(EXTRA_CONNECTION_ID, connectionId);
     intent.putExtra(EXTRA_DIRECTORY_PATH, directoryPath);
     intent.putExtra(EXTRA_FROM_UPLOAD_NOTIFICATION, true);
+    return intent;
+  }
+
+  /** Creates an intent to open the file browser at the folder of a streamed video. */
+  public static @Nullable Intent createIntentFromStreamNotification(
+      @NonNull Context context, @NonNull String connectionId, @NonNull String directoryPath) {
+    Intent intent = new Intent(context, FileBrowserActivity.class);
+    intent.setAction("de.schliweb.sambalite.OPEN_FROM_NOTIFICATION.STREAM");
+    intent.addFlags(
+        Intent.FLAG_ACTIVITY_CLEAR_TOP
+            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+    intent.putExtra(EXTRA_CONNECTION_ID, connectionId);
+    intent.putExtra(EXTRA_DIRECTORY_PATH, directoryPath);
+    intent.putExtra(EXTRA_FROM_STREAM_NOTIFICATION, true);
     return intent;
   }
 
@@ -1388,6 +1410,7 @@ public class FileBrowserActivity extends AppCompatActivity
                   checkAndHandleSearchNotification();
                   checkAndHandleUploadNotification();
                   checkAndHandleDownloadNotification();
+                  checkAndHandleStreamNotification();
                   checkAndHandleShareUpload();
 
                   // Open the connection's default folder on a plain fresh start
@@ -1422,6 +1445,7 @@ public class FileBrowserActivity extends AppCompatActivity
     if (intent.getBooleanExtra(EXTRA_FROM_SEARCH_NOTIFICATION, false)
         || intent.getBooleanExtra(EXTRA_FROM_UPLOAD_NOTIFICATION, false)
         || intent.getBooleanExtra(EXTRA_FROM_DOWNLOAD_NOTIFICATION, false)
+        || intent.getBooleanExtra(EXTRA_FROM_STREAM_NOTIFICATION, false)
         || intent.getBooleanExtra(EXTRA_FROM_SHARE_UPLOAD, false)) {
       // These flows navigate to their own target directory
       return;
@@ -1692,6 +1716,19 @@ public class FileBrowserActivity extends AppCompatActivity
     }
   }
 
+  /** Checks if the activity was opened from a streaming notification and handles it. */
+  private void checkAndHandleStreamNotification() {
+    Intent intent = getIntent();
+    if (intent.getBooleanExtra(EXTRA_FROM_STREAM_NOTIFICATION, false)) {
+      LogUtils.d("FileBrowserActivity", "Activity opened from streaming notification");
+      String directoryPath = intent.getStringExtra(EXTRA_DIRECTORY_PATH);
+      if (directoryPath != null && !directoryPath.isEmpty()) {
+        LogUtils.i("FileBrowserActivity", "Navigating to streamed video folder: " + directoryPath);
+        fileListViewModel.navigateToPathWithHierarchy(directoryPath);
+      }
+    }
+  }
+
   /**
    * Normalizes the *internal* directory path coming from a Share handoff intent. The internal path
    * does not contain the share-name prefix and may be {@code null}, empty, "/", or carry
@@ -1876,6 +1913,7 @@ public class FileBrowserActivity extends AppCompatActivity
       checkAndHandleSearchNotification();
       checkAndHandleUploadNotification();
       checkAndHandleDownloadNotification();
+      checkAndHandleStreamNotification();
       checkAndHandleShareUpload();
     }
   }
@@ -2421,6 +2459,12 @@ public class FileBrowserActivity extends AppCompatActivity
     super.onDestroy();
     LogUtils.d("FileBrowserActivity", "onDestroy called");
 
+    if (pendingStreamRequestId != -1 && mediaStreamManager != null) {
+      long requestId = pendingStreamRequestId;
+      pendingStreamRequestId = -1;
+      mediaStreamManager.cancelRequest(requestId);
+    }
+
     fileOperationsController.removeListener(this);
 
     // Clear View references in singleton UIState to prevent memory leaks
@@ -2451,6 +2495,70 @@ public class FileBrowserActivity extends AppCompatActivity
   public void onOpenRequested(@NonNull SmbFileItem file) {
     LogUtils.d("FileBrowserActivity", "Open requested for: " + file.getName());
     openFileFromServer(file);
+  }
+
+  @Override
+  public void onStreamRequested(@NonNull SmbFileItem file) {
+    LogUtils.d("FileBrowserActivity", "Stream requested for: " + file.getName());
+    SmbConnection connection = fileListViewModel != null ? fileListViewModel.getConnection() : null;
+    if (connection == null) {
+      progressController.showError(file.getName(), getString(R.string.invalid_file_or_connection));
+      return;
+    }
+    progressController.showDetailedProgressDialog(
+        getString(R.string.preparing_stream, file.getName()),
+        getString(R.string.preparing_ellipsis));
+    progressController.setDetailedProgressDialogCancelAction(
+        () -> {
+          if (pendingStreamRequestId != -1) {
+            long requestId = pendingStreamRequestId;
+            pendingStreamRequestId = -1;
+            mediaStreamManager.cancelRequest(requestId);
+          }
+        });
+    pendingStreamRequestId =
+        mediaStreamManager.startStream(
+            connection,
+            file,
+            new MediaStreamManager.StartCallback() {
+              @Override
+              public void onReady(@NonNull MediaStreamManager.StreamInfo info) {
+                if (isFinishing() || isDestroyed()) return;
+                pendingStreamRequestId = -1;
+                progressController.hideDetailedProgressDialog();
+                launchStreamPlayer(info, file);
+              }
+
+              @Override
+              public void onError(@NonNull String message) {
+                if (isFinishing() || isDestroyed()) return;
+                pendingStreamRequestId = -1;
+                progressController.hideDetailedProgressDialog();
+                progressController.showError(file.getName(), message);
+              }
+            });
+  }
+
+  /** Hands the prepared loopback stream URL to an external player. */
+  void launchStreamPlayer(@NonNull MediaStreamManager.StreamInfo info, @NonNull SmbFileItem file) {
+    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+    viewIntent.setDataAndType(Uri.parse(info.getUrl()), info.getMimeType());
+    java.util.List<android.content.pm.ResolveInfo> candidates =
+        getPackageManager()
+            .queryIntentActivities(
+                viewIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+    if (candidates == null || candidates.isEmpty()) {
+      mediaStreamManager.stopActiveSession();
+      progressController.showError(file.getName(), getString(R.string.no_app_to_stream_file));
+      return;
+    }
+    try {
+      startActivity(Intent.createChooser(viewIntent, getString(R.string.open_stream_with)));
+    } catch (android.content.ActivityNotFoundException | SecurityException e) {
+      LogUtils.w("FileBrowserActivity", "Could not open streaming player: " + e.getMessage());
+      mediaStreamManager.stopActiveSession();
+      progressController.showError(file.getName(), getString(R.string.no_app_to_stream_file));
+    }
   }
 
   /** Downloads a file to the local cache and opens it with an appropriate external app. */

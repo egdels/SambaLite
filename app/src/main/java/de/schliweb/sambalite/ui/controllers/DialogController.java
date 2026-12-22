@@ -31,6 +31,7 @@ import de.schliweb.sambalite.ui.controllers.FileOperationsController.FileOperati
 import de.schliweb.sambalite.ui.dialogs.DialogHelper;
 import de.schliweb.sambalite.ui.operations.FileOperationCallbacks;
 import de.schliweb.sambalite.ui.operations.FileOperationsViewModel;
+import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
 import java.lang.ref.WeakReference;
 import java.util.List;
@@ -142,6 +143,7 @@ public class DialogController {
     uiState.setSelectedFile(file);
 
     String[] options;
+    boolean isVideo = false;
     if (file.isDirectory()) {
       // Check if this folder already has a sync config
       boolean hasSyncConfig = folderSyncCallback != null && folderSyncCallback.hasSyncConfig(file);
@@ -169,29 +171,50 @@ public class DialogController {
             };
       }
     } else {
-      options =
-          new String[] {
-            context.getString(R.string.open_file),
-            context.getString(R.string.download),
-            context.getString(R.string.rename),
-            context.getString(R.string.delete)
-          };
+      isVideo = EnhancedFileUtils.isVideoFile(file.getName());
+      if (isVideo) {
+        options =
+            new String[] {
+              context.getString(R.string.open_file),
+              context.getString(R.string.open_stream),
+              context.getString(R.string.download),
+              context.getString(R.string.rename),
+              context.getString(R.string.delete)
+            };
+      } else {
+        options =
+            new String[] {
+              context.getString(R.string.open_file),
+              context.getString(R.string.download),
+              context.getString(R.string.rename),
+              context.getString(R.string.delete)
+            };
+      }
     }
 
+    final boolean streamOption = isVideo;
     new MaterialAlertDialogBuilder(context)
         .setTitle(file.getName())
         .setItems(
             options,
             (dialog, which) -> {
-              // For non-directory files, options are shifted by 1 due to "Open" at index 0
-              int adjustedWhich = !file.isDirectory() ? which - 1 : which;
-              if (!file.isDirectory() && which == 0) {
-                // Open file
-                if (fileOpenCallback != null) {
-                  fileOpenCallback.onOpenRequested(file);
+              if (!file.isDirectory()) {
+                if (which == 0) {
+                  // Open file
+                  if (fileOpenCallback != null) {
+                    fileOpenCallback.onOpenRequested(file);
+                  }
+                  return;
                 }
-                return;
+                if (streamOption && which == 1) {
+                  // Stream video directly to an external player
+                  if (fileOpenCallback != null) {
+                    fileOpenCallback.onStreamRequested(file);
+                  }
+                  return;
+                }
               }
+              int adjustedWhich = file.isDirectory() ? which : which - (streamOption ? 2 : 1);
               switch (adjustedWhich) {
                 case 0: // Download
                   if (fileOperationCallback != null) {
@@ -833,6 +856,9 @@ public class DialogController {
   /** Callback for opening a file with an external app. */
   public interface FileOpenCallback {
     void onOpenRequested(@NonNull SmbFileItem file);
+
+    /** Called when a video file should be streamed to an external player. */
+    void onStreamRequested(@NonNull SmbFileItem file);
   }
 
   /** Callback for multi-select file operations. */
