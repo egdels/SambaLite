@@ -164,10 +164,39 @@ public class FolderSyncWorkerPortTest {
     saveConfig("/cam", SyncDirection.REMOTE_TO_LOCAL);
 
     EmptyFolderProvider.created.clear();
+    EmptyFolderProvider.children.clear();
 
     runWorker();
 
     // The ordinary photo was to be created (the test folder takes no files), the others never
+    assertEquals(List.of("IMG_3.jpg"), EmptyFolderProvider.created);
+  }
+
+  /**
+   * Issue #56: a photo the user deleted here, now in Android's trash, is not downloaded again from
+   * the server next to its trashed self.
+   */
+  @Test
+  public void doWork_doesNotPutBackAPhotoInAndroidsTrash() throws Exception {
+    samba.execInContainer(
+        "sh",
+        "-c",
+        "mkdir -p /testshare/cam && echo a > /testshare/cam/IMG_1.jpg"
+            + " && echo c > /testshare/cam/IMG_3.jpg && chmod -R 777 /testshare/cam");
+    saveConnection(samba.getPort());
+    saveConfig("/cam", SyncDirection.BIDIRECTIONAL);
+    EmptyFolderProvider.created.clear();
+    EmptyFolderProvider.children.clear();
+    // the provider names the trashed photo like the original
+    EmptyFolderProvider.children.add(
+        new String[] {"root/.trashed-1767225600-IMG_1.jpg", "IMG_1.jpg"});
+
+    try {
+      runWorker();
+    } finally {
+      EmptyFolderProvider.children.clear();
+    }
+
     assertEquals(List.of("IMG_3.jpg"), EmptyFolderProvider.created);
   }
 
@@ -208,7 +237,17 @@ public class FolderSyncWorkerPortTest {
                 Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE
               };
       MatrixCursor cursor = new MatrixCursor(columns);
-      if (!uri.getPath().endsWith("/children")) {
+      if (uri.getPath().endsWith("/children")) {
+        for (String[] child : children) {
+          MatrixCursor.RowBuilder row = cursor.newRow();
+          row.add(Document.COLUMN_DOCUMENT_ID, child[0]);
+          row.add(Document.COLUMN_DISPLAY_NAME, child[1]);
+          row.add(Document.COLUMN_MIME_TYPE, "image/jpeg");
+          row.add(Document.COLUMN_SIZE, 1L);
+          row.add(Document.COLUMN_LAST_MODIFIED, 1L);
+          row.add(Document.COLUMN_FLAGS, 0);
+        }
+      } else {
         MatrixCursor.RowBuilder row = cursor.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, "root");
         row.add(Document.COLUMN_DISPLAY_NAME, "Local");
@@ -237,6 +276,9 @@ public class FolderSyncWorkerPortTest {
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
       return 0;
     }
+
+    /** Children of the folder: document id and display name. */
+    static final List<String[]> children = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** Names of the files the sync asked to create; none is created. */
     static final List<String> created = new java.util.concurrent.CopyOnWriteArrayList<>();

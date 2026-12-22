@@ -12,6 +12,7 @@ package de.schliweb.sambalite.ui;
 import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Toast;
@@ -55,10 +56,17 @@ public final class MediaLocationPrompt {
 
   static final String PREFS = "media_location";
   static final String KEY_ANSWERED = "answered";
+
+  /**
+   * Whether the user allowed it: if it is gone again, Android took it back, and it is asked anew.
+   */
+  static final String KEY_GRANTED = "granted";
+
   private static final String STATE = "media_location_prompt";
   private static final String STATE_ACTION = "action";
   private static final String STATE_ARGS = "args";
   private static final String STATE_EXPLAINING = "explaining";
+  private static final String STATE_ANSWERED = "answered";
 
   private final AppCompatActivity activity;
   private final Listener listener;
@@ -71,6 +79,17 @@ public final class MediaLocationPrompt {
 
   /** Whether the explanation is open (shown again in a new instance of the activity). */
   private boolean explaining;
+
+  /** Whether the saved state of the instance before has been taken over. */
+  private boolean restored;
+
+  /** Whether the activity is not ready for the question and its action yet, see {@link #hold}. */
+  private boolean held;
+
+  /** Held back: the explanation to show again, or the answer to hand on. */
+  private boolean explainWhenReleased;
+
+  private boolean answeredWhileHeld;
 
   public MediaLocationPrompt(@NonNull AppCompatActivity activity, @NonNull Listener listener) {
     this.activity = activity;
@@ -90,11 +109,16 @@ public final class MediaLocationPrompt {
             });
   }
 
-  /** Whether the user still is to be asked: not given, and not answered before. */
+  /**
+   * Whether the user still is to be asked: not given, and not answered before, or given before and
+   * gone since (Android takes the permissions of apps not opened for months back).
+   */
   public static boolean isToBeAsked(@NonNull Context context) {
-    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        && !MediaLocation.isGranted(context)
-        && !prefs(context).getBoolean(KEY_ANSWERED, false);
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || MediaLocation.isGranted(context)) {
+      return false;
+    }
+    SharedPreferences p = prefs(context);
+    return !p.getBoolean(KEY_ANSWERED, false) || p.getBoolean(KEY_GRANTED, false);
   }
 
   /** Whether one of the syncs uploads. */
@@ -103,6 +127,38 @@ public final class MediaLocationPrompt {
       if (uploads(c.getDirection())) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether one of the files is a photo or video whose location Android would remove: by its type,
+   * and not a media store URI another app shared, which is read with its location anyway.
+   */
+  public static boolean anyPhotoOrVideo(@NonNull Context context, @NonNull List<Uri> uris) {
+    for (Uri uri : uris) {
+      if (uri == null || "media".equals(authorityWithoutUser(uri.getAuthority()))) continue;
+      String type;
+      try {
+        type = context.getContentResolver().getType(uri);
+      } catch (RuntimeException e) {
+        type = null;
+      }
+      if (type == null) {
+        type =
+            android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(
+                    android.webkit.MimeTypeMap.getFileExtensionFromUrl(uri.toString()));
+      }
+      if (type != null && (type.startsWith("image/") || type.startsWith("video/"))) return true;
+    }
+    return false;
+  }
+
+  /** The authority without the user a URI of another profile names ({@code 10@media}). */
+  @Nullable
+  static String authorityWithoutUser(@Nullable String authority) {
+    if (authority == null) return null;
+    int at = authority.lastIndexOf('@');
+    return at >= 0 ? authority.substring(at + 1) : authority;
   }
 
   /** Whether a sync of this direction uploads. */
@@ -116,6 +172,9 @@ public final class MediaLocationPrompt {
    */
   public void askOnce(@NonNull String action, @Nullable Bundle args) {
     Bundle a = args != null ? args : new Bundle();
+    // Called from the activity's onCreate, before the lifecycle's ON_CREATE: the question of the
+    // instance before comes first, and is not asked a second time.
+    restoreState();
     if (this.action != null) return; // a question is open already
     if (!isToBeAsked(activity) || activity.isFinishing() || activity.isDestroyed()) {
       listener.onAnswered(action, a);
@@ -126,11 +185,41 @@ public final class MediaLocationPrompt {
     explain();
   }
 
+  /**
+   * Holds a question taken over from the instance before, and its answer, until {@link #release}:
+   * for an activity that is not ready for them yet (still locked, its connection not loaded).
+   */
+  public void hold() {
+    held = true;
+  }
+
+  /** Shows the held question again, or hands on its answer. */
+  public void release() {
+    if (!held) return;
+    held = false;
+    if (explainWhenReleased) {
+      explainWhenReleased = false;
+      explain();
+    } else if (answeredWhileHeld) {
+      answeredWhileHeld = false;
+      handOn();
+    }
+  }
+
   private void explain() {
+    if (held) {
+      explainWhenReleased = true;
+      return;
+    }
     explaining = true;
     new MaterialAlertDialogBuilder(activity)
         .setTitle(R.string.media_location_title)
-        .setMessage(R.string.media_location_message)
+        // Up to Android 13 Android's question has "Allow" and "Don't allow"; from 14 on it has
+        // "Allow all" and "Limited" (seen on the emulators for Android 10, 11, 13 and 17)
+        .setMessage(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                ? R.string.media_location_message
+                : R.string.media_location_message_allow)
         .setPositiveButton(
             R.string.media_location_continue,
             (d, w) -> {
@@ -152,10 +241,18 @@ public final class MediaLocationPrompt {
   }
 
   private void onAnswer(boolean granted) {
-    prefs(activity).edit().putBoolean(KEY_ANSWERED, true).apply();
+    prefs(activity).edit().putBoolean(KEY_ANSWERED, true).putBoolean(KEY_GRANTED, granted).apply();
     if (!granted && !activity.isFinishing()) {
       Toast.makeText(activity, R.string.media_location_denied, Toast.LENGTH_LONG).show();
     }
+    if (held) {
+      answeredWhileHeld = true;
+      return;
+    }
+    handOn();
+  }
+
+  private void handOn() {
     String done = action;
     Bundle doneArgs = args;
     action = null;
@@ -169,17 +266,29 @@ public final class MediaLocationPrompt {
     if (action != null) {
       b.putString(STATE_ACTION, action);
       b.putBundle(STATE_ARGS, args);
-      b.putBoolean(STATE_EXPLAINING, explaining);
+      b.putBoolean(STATE_EXPLAINING, explaining || explainWhenReleased);
+      b.putBoolean(STATE_ANSWERED, answeredWhileHeld);
     }
     return b;
   }
 
   private void restoreState() {
+    if (restored || !activity.getSavedStateRegistry().isRestored()) return;
+    restored = true;
     Bundle b = activity.getSavedStateRegistry().consumeRestoredStateForKey(STATE);
     if (b == null || b.getString(STATE_ACTION) == null) return;
     action = b.getString(STATE_ACTION);
     Bundle restored = b.getBundle(STATE_ARGS);
     args = restored != null ? restored : new Bundle();
+    if (b.getBoolean(STATE_ANSWERED)) {
+      // answered, but the action was held: it runs once released
+      if (held) {
+        answeredWhileHeld = true;
+      } else {
+        handOn();
+      }
+      return;
+    }
     // Waiting for Android's question: its answer comes to this instance's launcher
     if (b.getBoolean(STATE_EXPLAINING)) explain();
   }

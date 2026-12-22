@@ -45,4 +45,13 @@ public class MediaStoreFilesTest {
     assertFalse(MediaStoreFiles.isTrashedOrPending("IMG_0001.jpg", "msf:1234"));
     assertFalse(MediaStoreFiles.isTrashedOrPending("IMG_0001.jpg", null));
   }
+
+  @Test
+  public void theOriginalNameOfATrashedPhoto() {
+    org.junit.Assert.assertEquals(
+        "IMG_0001.jpg", MediaStoreFiles.originalName(".trashed-1767225600-IMG_0001.jpg"));
+    org.junit.Assert.assertEquals(
+        "a-b.jpg", MediaStoreFiles.originalName(".pending-1-a-b.jpg"));
+    org.junit.Assert.assertEquals("IMG_0001.jpg", MediaStoreFiles.originalName("IMG_0001.jpg"));
+  }
 }

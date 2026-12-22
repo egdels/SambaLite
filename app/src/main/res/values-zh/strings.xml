@@ -633,6 +633,7 @@
     <!-- Location in uploaded photos (#55) -->
     <string name="media_location_title">保留照片的拍摄位置</string>
     <string name="media_location_message">除非您允许 SambaLite 读取位置信息，否则 Android 会从 SambaLite 上传的照片和视频中删除拍摄位置。随后 Android 会询问照片和视频的访问权限：请选择完全访问，而不是受限访问。SambaLite 不会因此看到您的照片，只会读取其上传的照片中的拍摄位置，并且只将其传给您的服务器。</string>
+    <string name="media_location_message_allow">除非您允许 SambaLite 读取位置信息，否则 Android 会从 SambaLite 上传的照片和视频中删除拍摄位置。随后 Android 会询问您照片的访问权限：请允许。SambaLite 不会因此看到您的照片，只会读取其上传的照片中的拍摄位置，并且只将其传给您的服务器。</string>
     <string name="media_location_continue">继续</string>
     <string name="media_location_denied">照片和视频将在不含拍摄位置的情况下上传。您可以稍后在 Android 的应用设置中允许。</string>
 </resources>

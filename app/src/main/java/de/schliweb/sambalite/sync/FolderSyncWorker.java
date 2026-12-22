@@ -745,7 +745,7 @@ public class FolderSyncWorker extends Worker {
       // downloaded again and stored as "name (1)" next to the existing one. Skip the folder.
       List<LocalFolderListing.Entry> localEntries;
       try {
-        localEntries = LocalFolderListing.list(getApplicationContext(), localFolder);
+        localEntries = LocalFolderListing.list(getApplicationContext(), localFolder, true);
       } catch (IOException e) {
         LogUtils.e(TAG, "Error listing local folder " + relPath + ": " + e.getMessage());
         recorder.folderSkipped(relPath, e);
@@ -754,9 +754,16 @@ public class FolderSyncWorker extends Worker {
       for (LocalFolderListing.Entry f : localEntries) {
         String n = f.getName();
         if (n != null) {
-          String key = normalizeName(n);
-          localFilesMap.put(key, f);
-          localFilesMapLower.put(key.toLowerCase(Locale.ROOT), f);
+          // A photo in Android's trash under the name it had: the user deleted it here, so the
+          // server's copy is not put back next to it (#56). A file of that name wins.
+          String key = normalizeName(f.trashed ? MediaStoreFiles.originalName(n) : n);
+          if (f.trashed) {
+            localFilesMap.putIfAbsent(key, f);
+            localFilesMapLower.putIfAbsent(key.toLowerCase(Locale.ROOT), f);
+          } else {
+            localFilesMap.put(key, f);
+            localFilesMapLower.put(key.toLowerCase(Locale.ROOT), f);
+          }
         }
       }
 
@@ -809,6 +816,10 @@ public class FolderSyncWorker extends Worker {
             String fileRelPath = relPath.isEmpty() ? name : relPath + "/" + name;
             LocalFolderListing.Entry localEntry =
                 lookupLocal(localFilesMap, localFilesMapLower, name);
+            if (localEntry != null && localEntry.trashed) {
+              LogUtils.d(TAG, "Not downloading " + fileRelPath + ": in Android's trash here");
+              continue;
+            }
             DocumentFile localFile = localEntry != null ? localEntry.file : null;
 
             if (localFile == null) {

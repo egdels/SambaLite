@@ -712,6 +712,7 @@
     <!-- Location in uploaded photos (#55) -->
     <string name="media_location_title">Zachowaj lokalizację zdjęć</string>
     <string name="media_location_message">Android usuwa lokalizację ze zdjęć i filmów przesyłanych przez SambaLite, jeśli nie zezwolisz SambaLite na jej odczyt. Następnie Android zapyta o dostęp do zdjęć i filmów: wybierz pełny dostęp, nie ograniczony. SambaLite nie widzi przez to Twoich zdjęć, tylko lokalizację w tych, które przesyła, i przekazuje ją tylko do Twojego serwera.</string>
+    <string name="media_location_message_allow">Android usuwa lokalizację ze zdjęć i filmów przesyłanych przez SambaLite, jeśli nie zezwolisz SambaLite na jej odczyt. Następnie Android zapyta o dostęp do Twoich zdjęć: zezwól na niego. SambaLite nie widzi przez to Twoich zdjęć, tylko lokalizację w tych, które przesyła, i przekazuje ją tylko do Twojego serwera.</string>
     <string name="media_location_continue">Dalej</string>
     <string name="media_location_denied">Zdjęcia i filmy zostaną przesłane bez lokalizacji. Możesz na to zezwolić później w ustawieniach aplikacji w Androidzie.</string>
 </resources>

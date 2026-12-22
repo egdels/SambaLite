@@ -59,9 +59,17 @@ final class LocalFolderListing {
 
     @Nullable private final Metadata metadata;
 
+    /** A photo in Android's trash, or a file still being written (#56). */
+    final boolean trashed;
+
     Entry(@NonNull DocumentFile file, @Nullable Metadata metadata) {
+      this(file, metadata, false);
+    }
+
+    Entry(@NonNull DocumentFile file, @Nullable Metadata metadata, boolean trashed) {
       this.file = file;
       this.metadata = metadata;
+      this.trashed = trashed;
     }
 
     /** Returns the display name, or {@code null} if the provider gives none. */
@@ -116,6 +124,18 @@ final class LocalFolderListing {
   @NonNull
   static List<Entry> list(@NonNull Context context, @NonNull DocumentFile folder)
       throws IOException {
+    return list(context, folder, false);
+  }
+
+  /**
+   * Lists the children of {@code folder} as {@link #list(Context, DocumentFile)} does, and with
+   * {@code withTrashed} also the photos in Android's trash, marked {@link Entry#trashed}: a
+   * download must not put a deleted photo back next to its trashed self.
+   */
+  @NonNull
+  static List<Entry> list(
+      @NonNull Context context, @NonNull DocumentFile folder, boolean withTrashed)
+      throws IOException {
     Uri uri = folder.getUri();
     Map<String, Metadata> metadata =
         uri != null && DocumentsContract.isTreeUri(uri) ? queryMetadata(context, uri) : null;
@@ -135,14 +155,15 @@ final class LocalFolderListing {
     for (DocumentFile child : children) {
       String documentId = documentId(child);
       Metadata m = metadata != null && documentId != null ? metadata.get(documentId) : null;
-      Entry entry = new Entry(child, m);
+      Entry plain = new Entry(child, m);
       // A photo in Android's trash is no file of the folder for the user: a sync treats it as
       // deleted and does not upload it under its original name (#56).
-      if (MediaStoreFiles.isTrashedOrPending(entry.getName(), documentId)) {
+      boolean trashed = MediaStoreFiles.isTrashedOrPending(plain.getName(), documentId);
+      if (trashed && !withTrashed) {
         LogUtils.d(TAG, "Skipping trashed or pending media file " + documentId);
         continue;
       }
-      entries.add(entry);
+      entries.add(trashed ? new Entry(child, m, true) : plain);
     }
     return entries;
   }

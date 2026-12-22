@@ -269,4 +269,22 @@ public class LocalFolderListingTest {
     assertEquals(1, entries.size());
     assertSame(photo, entries.get(0).file);
   }
+
+  /** For a download the trashed photo is there, marked, so it is not put back (#56). */
+  @Test
+  public void withTrashedTheTrashedPhotoIsListedAndMarked() throws IOException {
+    DocumentFile photo = child("root/dir/IMG_0002.jpg");
+    DocumentFile trashed = child("root/dir/.trashed-1767225600-IMG_0001.jpg");
+    provider.rows.addRow(new Object[] {"root/dir/IMG_0002.jpg", "IMG_0002.jpg", "image/jpeg", 5L, 1L});
+    provider.rows.addRow(
+        new Object[] {"root/dir/.trashed-1767225600-IMG_0001.jpg", "IMG_0001.jpg", "image/jpeg", 6L, 2L});
+
+    List<LocalFolderListing.Entry> entries =
+        LocalFolderListing.list(context, folder(FOLDER, photo, trashed), true);
+
+    assertEquals(2, entries.size());
+    assertEquals(false, entries.get(0).trashed);
+    assertEquals(true, entries.get(1).trashed);
+    assertEquals("IMG_0001.jpg", entries.get(1).getName());
+  }
 }

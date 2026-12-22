@@ -657,6 +657,7 @@
     <!-- Location in uploaded photos (#55) -->
     <string name="media_location_title">Aufnahmeort der Fotos behalten</string>
     <string name="media_location_message">Android entfernt den Aufnahmeort aus Fotos und Videos, die SambaLite hochlädt, wenn du SambaLite nicht erlaubst, ihn zu lesen. Android fragt danach nach dem Zugriff auf Fotos und Videos: Wähle den vollständigen Zugriff, nicht den eingeschränkten. SambaLite sieht dadurch nicht deine Fotos, nur den Aufnahmeort in denen, die es hochlädt, und gibt ihn nur an deinen Server weiter.</string>
+    <string name="media_location_message_allow">Android entfernt den Aufnahmeort aus Fotos und Videos, die SambaLite hochlädt, wenn du SambaLite nicht erlaubst, ihn zu lesen. Android fragt danach nach dem Zugriff auf deine Fotos: Erlaube ihn. SambaLite sieht dadurch nicht deine Fotos, nur den Aufnahmeort in denen, die es hochlädt, und gibt ihn nur an deinen Server weiter.</string>
     <string name="media_location_continue">Weiter</string>
     <string name="media_location_denied">Fotos und Videos werden ohne Aufnahmeort hochgeladen. Du kannst es später in den App-Einstellungen von Android erlauben.</string>
 </resources>

@@ -989,6 +989,8 @@ public class FileBrowserActivity extends AppCompatActivity
     activityResultController = new ActivityResultController(this, uiState, inputController);
     // registers for an activity result, so it is made while the activity is created
     mediaLocationPrompt = new MediaLocationPrompt(this, this::onMediaLocationAnswered);
+    // A question taken over from before waits for access and the connection: its action needs it
+    mediaLocationPrompt.hold();
 
     // ServiceController removed; BackgroundSmbManager handles service binding internally.
 
@@ -1025,12 +1027,12 @@ public class FileBrowserActivity extends AppCompatActivity
         new DialogController.UploadCallback() {
           @Override
           public void onFileUploadRequested() {
-            mediaLocationPrompt.askOnce(ASK_UPLOAD_FILES, null);
+            activityResultController.selectFileToUpload();
           }
 
           @Override
           public void onFolderContentsUploadRequested() {
-            mediaLocationPrompt.askOnce(ASK_UPLOAD_FOLDER, null);
+            activityResultController.selectFolderToUpload();
           }
         });
 
@@ -1051,12 +1053,28 @@ public class FileBrowserActivity extends AppCompatActivity
         new ActivityResultController.FileOperationCallback() {
           @Override
           public void onFileUploadResult(Uri uri) {
-            fileOperationsController.handleFileUpload(uri);
+            // Photos and videos: ask for their location first, once (#55)
+            if (MediaLocationPrompt.isToBeAsked(FileBrowserActivity.this)
+                && MediaLocationPrompt.anyPhotoOrVideo(
+                    FileBrowserActivity.this, java.util.List.of(uri))) {
+              Bundle args = new Bundle();
+              args.putParcelable("uri", uri);
+              mediaLocationPrompt.askOnce(ASK_UPLOAD_FILE, args);
+            } else {
+              fileOperationsController.handleFileUpload(uri);
+            }
           }
 
           @Override
           public void onMultipleFileUploadResult(java.util.List<Uri> uris) {
-            fileOperationsController.handleMultipleFileUploads(uris);
+            if (MediaLocationPrompt.isToBeAsked(FileBrowserActivity.this)
+                && MediaLocationPrompt.anyPhotoOrVideo(FileBrowserActivity.this, uris)) {
+              Bundle args = new Bundle();
+              args.putParcelableArrayList("uris", new java.util.ArrayList<>(uris));
+              mediaLocationPrompt.askOnce(ASK_UPLOAD_FILES, args);
+            } else {
+              fileOperationsController.handleMultipleFileUploads(uris);
+            }
           }
 
           @Override
@@ -1089,7 +1107,10 @@ public class FileBrowserActivity extends AppCompatActivity
 
           @Override
           public void onFolderUploadResult(Uri uri) {
-            fileOperationsController.handleFolderContentsUpload(uri);
+            // A folder may hold photos: ask for their location first, once (#55)
+            Bundle args = new Bundle();
+            args.putParcelable("uri", uri);
+            mediaLocationPrompt.askOnce(ASK_UPLOAD_FOLDER, args);
           }
 
           @Override
@@ -1354,6 +1375,7 @@ public class FileBrowserActivity extends AppCompatActivity
                 if (connection.getId().equals(connectionId)) {
                   LogUtils.i("FileBrowserActivity", "Connection found: " + connection.getName());
                   fileListViewModel.setConnection(connection);
+                  mediaLocationPrompt.release();
                   if (thumbnailManager != null) {
                     thumbnailManager.setConnection(connection);
                   }
@@ -2125,6 +2147,7 @@ public class FileBrowserActivity extends AppCompatActivity
    */
   private static final int MAX_SYNC_CONFIGS = 25;
 
+  private static final String ASK_UPLOAD_FILE = "upload_file";
   private static final String ASK_UPLOAD_FILES = "upload_files";
   private static final String ASK_UPLOAD_FOLDER = "upload_folder";
   private static final String ASK_SYNC_SETUP = "sync_setup";
@@ -2132,11 +2155,18 @@ public class FileBrowserActivity extends AppCompatActivity
   /** Continues what waited for the answer about the location in photos (#55). */
   private void onMediaLocationAnswered(@NonNull String action, @NonNull Bundle args) {
     switch (action) {
+      case ASK_UPLOAD_FILE:
+        Uri file = BundleCompat.getParcelable(args, "uri", Uri.class);
+        if (file != null) fileOperationsController.handleFileUpload(file);
+        break;
       case ASK_UPLOAD_FILES:
-        activityResultController.selectFileToUpload();
+        java.util.ArrayList<Uri> files =
+            BundleCompat.getParcelableArrayList(args, "uris", Uri.class);
+        if (files != null) fileOperationsController.handleMultipleFileUploads(files);
         break;
       case ASK_UPLOAD_FOLDER:
-        activityResultController.selectFolderToUpload();
+        Uri folder = BundleCompat.getParcelable(args, "uri", Uri.class);
+        if (folder != null) fileOperationsController.handleFolderContentsUpload(folder);
         break;
       case ASK_SYNC_SETUP:
         // The setup of the dialog, kept with the question: a new instance of this activity (a
@@ -2224,6 +2254,7 @@ public class FileBrowserActivity extends AppCompatActivity
     SmbConnection connection = fileListViewModel.getConnection();
     if (connection == null) {
       LogUtils.e("FileBrowserActivity", "No connection available for sync setup");
+      progressController.showError(getString(R.string.connection_not_found), null);
       return;
     }
 

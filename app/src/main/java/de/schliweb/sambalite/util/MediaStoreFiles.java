@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  */
 public final class MediaStoreFiles {
 
-  private static final Pattern HIDDEN = Pattern.compile("^\\.(trashed|pending)-\\d+-.+");
+  private static final Pattern HIDDEN = Pattern.compile("^\\.(trashed|pending)-\\d+-(.+)");
 
   private MediaStoreFiles() {}
 
@@ -39,6 +39,17 @@ public final class MediaStoreFiles {
   public static boolean isTrashedOrPending(
       @Nullable String displayName, @Nullable String documentId) {
     return isTrashedOrPending(displayName) || isTrashedOrPending(lastSegment(documentId));
+  }
+
+  /**
+   * The name the file had before it went to the trash ({@code IMG_0001.jpg} for {@code
+   * .trashed-1767225600-IMG_0001.jpg}); any other name as it is.
+   */
+  @Nullable
+  public static String originalName(@Nullable String name) {
+    if (name == null) return null;
+    java.util.regex.Matcher m = HIDDEN.matcher(name);
+    return m.matches() ? m.group(2) : name;
   }
 
   @Nullable

@@ -684,6 +684,7 @@
     <!-- Location in uploaded photos (#55) -->
     <string name="media_location_title">Conserver la position des photos</string>
     <string name="media_location_message">Android supprime la position des photos et vidéos que SambaLite envoie, sauf si vous autorisez SambaLite à la lire. Android demande ensuite l\'accès aux photos et vidéos : choisissez l\'accès complet, pas l\'accès limité. SambaLite ne voit pas vos photos pour autant, seulement la position de celles qu\'il envoie, et la transmet uniquement à votre serveur.</string>
+    <string name="media_location_message_allow">Android supprime la position des photos et vidéos que SambaLite envoie, sauf si vous autorisez SambaLite à la lire. Android demande ensuite l\'accès à vos photos : autorisez-le. SambaLite ne voit pas vos photos pour autant, seulement la position de celles qu\'il envoie, et la transmet uniquement à votre serveur.</string>
     <string name="media_location_continue">Continuer</string>
     <string name="media_location_denied">Les photos et vidéos seront envoyées sans leur position. Vous pourrez l\'autoriser plus tard dans les paramètres de l\'application d\'Android.</string>
 </resources>

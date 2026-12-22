@@ -248,6 +248,12 @@ public class ShareReceiverActivity extends AppCompatActivity {
   private void showShareDialog(String currentFolder) {
     // Ask for the location in photos first, before the upload is confirmed: leaving the app during
     // the question then loses no confirmed upload (#55)
+    if (!MediaLocationPrompt.isToBeAsked(this)
+        || !MediaLocationPrompt.anyPhotoOrVideo(this, shareUris)) {
+      // nothing whose location Android would remove: the one question is kept for that
+      showShareConfirmation(currentFolder);
+      return;
+    }
     Bundle args = new Bundle();
     args.putString("folder", currentFolder);
     mediaLocationPrompt.askOnce("share", args);

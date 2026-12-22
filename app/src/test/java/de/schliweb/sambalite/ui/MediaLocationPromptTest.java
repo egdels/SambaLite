@@ -185,4 +185,146 @@ public class MediaLocationPromptTest {
     assertEquals(List.of("sync:s"), Host.answered);
     assertFalse(MediaLocationPrompt.isToBeAsked(app));
   }
+
+  /** An activity that asks while it is created, as the start screen and the share do. */
+  public static class AskingHost extends Host {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      prompt.askOnce("start", args("s"));
+    }
+  }
+
+  private static long openDialogs() {
+    ShadowLooper.idleMainLooper();
+    // a dialog of a destroyed activity is gone with its window on a device
+    return ShadowDialog.getShownDialogs().stream()
+        .filter(d -> d.isShowing() && !activityOf(d.getContext()).isDestroyed())
+        .count();
+  }
+
+  private static android.app.Activity activityOf(Context c) {
+    while (!(c instanceof android.app.Activity)) {
+      c = ((android.content.ContextWrapper) c).getBaseContext();
+    }
+    return (android.app.Activity) c;
+  }
+
+  @Test
+  public void anActivityAskingWhileCreatedAsksOnceAfterANewInstance() {
+    Host.answered.clear();
+    ActivityController<AskingHost> controller = Robolectric.buildActivity(AskingHost.class).setup();
+    assertEquals(1, openDialogs());
+
+    controller.recreate();
+
+    assertEquals(1, openDialogs());
+    shownDialog().getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertEquals(List.of("start:s"), Host.answered);
+    assertEquals(0, openDialogs());
+  }
+
+  @Test
+  public void theAnswerAfterANewInstanceOfAnAskingActivityRunsTheActionOnce() {
+    Host.answered.clear();
+    ActivityController<AskingHost> controller = Robolectric.buildActivity(AskingHost.class).setup();
+    shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    int requestCode = shadowOf(controller.get()).getLastRequestedPermission().requestCode;
+
+    controller.recreate();
+    assertEquals(0, openDialogs());
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION);
+    controller
+        .get()
+        .onRequestPermissionsResult(
+            requestCode,
+            new String[] {Manifest.permission.ACCESS_MEDIA_LOCATION},
+            new int[] {PackageManager.PERMISSION_GRANTED});
+    ShadowLooper.idleMainLooper();
+
+    assertEquals(List.of("start:s"), Host.answered);
+  }
+
+  @Test
+  public void askedAgainWhenAndroidTookThePermissionBack() {
+    app.getSharedPreferences("media_location", Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(MediaLocationPrompt.KEY_ANSWERED, true)
+        .putBoolean(MediaLocationPrompt.KEY_GRANTED, true)
+        .commit();
+
+    assertTrue(MediaLocationPrompt.isToBeAsked(app));
+  }
+
+  @Test
+  public void onlyPhotosAndVideosNeedIt() {
+    android.net.Uri pdf = android.net.Uri.parse("content://docs/document/a.pdf");
+    android.net.Uri jpg = android.net.Uri.parse("content://docs/document/IMG_1.jpg");
+    android.net.Uri shared = android.net.Uri.parse("content://media/external/images/media/7");
+    android.net.Uri otherProfile = android.net.Uri.parse("content://10@media/external/images/media/7");
+    org.robolectric.shadows.ShadowMimeTypeMap mimes =
+        shadowOf(android.webkit.MimeTypeMap.getSingleton());
+    mimes.addExtensionMimeTypeMapping("pdf", "application/pdf");
+    mimes.addExtensionMimeTypeMapping("jpg", "image/jpeg");
+
+    assertFalse(MediaLocationPrompt.anyPhotoOrVideo(app, List.of(pdf)));
+    assertTrue(MediaLocationPrompt.anyPhotoOrVideo(app, List.of(pdf, jpg)));
+    // a media store URI another app shares is read with its location anyway
+    assertFalse(MediaLocationPrompt.anyPhotoOrVideo(app, List.of(shared, otherProfile)));
+  }
+
+  /** An activity that is not ready for the question taken over from before, until it says so. */
+  public static class HoldingHost extends Host {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      prompt.hold();
+    }
+  }
+
+  @Test
+  public void aHeldQuestionWaitsUntilTheActivityIsReady() {
+    Host.answered.clear();
+    ActivityController<HoldingHost> controller = Robolectric.buildActivity(HoldingHost.class).setup();
+    controller.get().prompt.release(); // ready at first
+    controller.get().prompt.askOnce("sync", args("s"));
+    assertEquals(1, openDialogs());
+
+    controller.recreate(); // e.g. after the process was gone: locked, no connection yet
+    assertEquals(0, openDialogs());
+    assertTrue(Host.answered.isEmpty());
+
+    controller.get().prompt.release();
+    assertEquals(1, openDialogs());
+    shownDialog().getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertEquals(List.of("sync:s"), Host.answered);
+  }
+
+  @Test
+  public void anAnswerWhileHeldRunsTheActionOnlyWhenReleased() {
+    Host.answered.clear();
+    ActivityController<HoldingHost> controller = Robolectric.buildActivity(HoldingHost.class).setup();
+    controller.get().prompt.release();
+    controller.get().prompt.askOnce("sync", args("s"));
+    shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    int requestCode = shadowOf(controller.get()).getLastRequestedPermission().requestCode;
+
+    controller.recreate();
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION);
+    controller
+        .get()
+        .onRequestPermissionsResult(
+            requestCode,
+            new String[] {Manifest.permission.ACCESS_MEDIA_LOCATION},
+            new int[] {PackageManager.PERMISSION_GRANTED});
+    ShadowLooper.idleMainLooper();
+    assertTrue(Host.answered.isEmpty());
+
+    controller.get().prompt.release();
+    assertEquals(List.of("sync:s"), Host.answered);
+  }
 }
