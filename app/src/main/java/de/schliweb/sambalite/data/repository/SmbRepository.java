@@ -128,6 +128,19 @@ public interface SmbRepository {
       throws Exception;
 
   /**
+   * Opens a long-lived read-only stream for a remote file. The stream supports reads at arbitrary
+   * offsets, which media players use for seeking, and keeps the SMB share busy until it is closed.
+   *
+   * @param connection The SMB connection to use
+   * @param remotePath The path to the file on the SMB server
+   * @return the open stream handle
+   * @throws Exception if the connection, authentication or file open fails
+   */
+  @NonNull
+  SmbFileStream openFileStream(@NonNull SmbConnection connection, @NonNull String remotePath)
+      throws Exception;
+
+  /**
    * Downloads a file from the SMB server.
    *
    * @param connection The SMB connection to use

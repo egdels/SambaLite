@@ -497,8 +497,19 @@
     </plurals>
     <string name="search_type">Buscar por</string>
     <string name="open_file">Abrir</string>
+    <string name="open_stream">Abrir transmisión</string>
     <string name="no_app_to_open_file">No se encontró ninguna app para abrir este archivo</string>
+    <string name="no_app_to_stream_file">No se encontró ninguna app para reproducir esta transmisión</string>
     <string name="opening_file">Abriendo %s…</string>
+    <string name="preparing_stream">Preparando transmisión: %1$s…</string>
+    <string name="open_stream_with">Reproducir vídeo con</string>
+    <string name="stream_channel_name">Transmisión de vídeo</string>
+    <string name="stream_channel_description">Muestra cuándo se está transmitiendo un vídeo</string>
+    <string name="streaming_notification_title">Transmitiendo %1$s</string>
+    <string name="streaming_notification_text">Toca para volver a SambaLite</string>
+    <string name="stream_stop">Detener</string>
+    <string name="stream_service_start_failed">No se pudo iniciar el servicio de transmisión</string>
+    <string name="stream_service_ended">El servicio de transmisión se detuvo</string>
     <string name="rename_subtitle">Introduzca un nuevo nombre</string>
     <string name="search_subtitle">Buscar archivos y carpetas</string>
     <string name="sort_subtitle">Elija cómo organizar sus archivos</string>
