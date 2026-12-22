@@ -45,15 +45,65 @@ public final class Copier {
         }
     }
 
+    /** The longest name, in bytes of UTF-8, that file systems and shares take. */
+    static final int LONGEST = 255;
+
     /** The name of the part file for a target and a source of this size and time. */
     public static String partName(String name, long size, long modified) {
+        return partBase(name) + "." + hex(sha256(size + "/" + modified), 4) + PART;
+    }
+
+    /** Whether {@code part} is a part file of a target named {@code name}, of whatever version. */
+    public static boolean isPartOf(String part, String name) {
+        String base = partBase(name) + ".";
+        if (!part.startsWith(base) || !part.endsWith(PART)
+                || part.length() != base.length() + 8 + PART.length()) {
+            return false;
+        }
+        for (int i = base.length(); i < base.length() + 8; i++) {
+            if (Character.digit(part.charAt(i), 16) < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The target's name in its part file's: whole while that fits within {@link #LONGEST}, else
+     * shortened and told apart by a hash of the whole name.
+     */
+    private static String partBase(String name) {
+        int room = LONGEST - 1 - 8 - PART.length();
+        if (name.getBytes(StandardCharsets.UTF_8).length <= room) {
+            return name;
+        }
+        String hash = "~" + hex(sha256(name), 4);
+        int keep = room - hash.length();
+        StringBuilder b = new StringBuilder();
+        int bytes = 0;
+        for (int i = 0; i < name.length(); ) {
+            int c = name.codePointAt(i);
+            int n = new String(Character.toChars(c)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + n > keep) {
+                break;
+            }
+            b.appendCodePoint(c);
+            bytes += n;
+            i += Character.charCount(c);
+        }
+        return b + hash;
+    }
+
+    private static byte[] sha256(String text) {
         try {
-            byte[] hash = MessageDigest.getInstance("SHA-256")
-                    .digest((size + "/" + modified).getBytes(StandardCharsets.US_ASCII));
-            return name + "." + HexFormat.of().formatHex(hash, 0, 4) + PART;
+            return MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static String hex(byte[] bytes, int count) {
+        return HexFormat.of().formatHex(bytes, 0, count);
     }
 
     /** Whether a name is one of the app's part files. */

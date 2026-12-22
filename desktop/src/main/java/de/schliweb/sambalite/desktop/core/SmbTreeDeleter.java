@@ -227,17 +227,25 @@ final class SmbTreeDeleter implements AutoCloseable {
     return TopLevel.DELETED;
   }
 
+  /** Folders deeper than this are taken for a loop of links on the server. */
+  static final int DEEPEST = 64;
+
   /**
    * Deletes a folder and everything below it.
    *
    * @param root share-relative folder path
    */
   void deleteTree(String root) throws IOException, InterruptedException {
+    // walked whole first: a loop is found before anything is deleted
     // 1. Walk the tree level by level, listing all folders of a level concurrently
     List<List<String>> levels = new ArrayList<>();
     List<String> files = new ArrayList<>();
     List<String> current = Collections.singletonList(root);
     while (!current.isEmpty()) {
+      if (levels.size() >= DEEPEST) {
+        // a loop of links on the server: found before anything was deleted
+        throw new java.nio.file.FileSystemLoopException(root);
+      }
       levels.add(current);
       List<Future<Listing>> listings = new ArrayList<>(current.size());
       for (String dir : current) {

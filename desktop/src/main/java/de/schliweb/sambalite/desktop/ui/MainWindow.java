@@ -1090,6 +1090,8 @@ final class MainWindow {
         if (remote == null) {
             return;
         }
+        // a search still going would add what it finds to this folder's list
+        cancelSearch();
         String to = Paths.normal(path);
         Remote r = remote;
         Connection c = current;
@@ -1186,6 +1188,9 @@ final class MainWindow {
             Path target = Paths.local(settings.folder.resolve("open").resolve(UUID.randomUUID().toString()), e.name());
             Copier.download(r, e.path(), target, false, (d, s) -> { }, cancel::get);
             App.markFromElsewhere(target);
+            // a copy, deleted after a week: read-only, so that an editor asks where to save changes
+            // rather than keeping them where they are lost
+            target.toFile().setReadOnly();
             return target;
         }, showFile, x -> complain(text("open.failed", e.name(), Texts.failure(x))));
     }
@@ -1337,6 +1342,9 @@ final class MainWindow {
             }, skipped -> { }, cancel::get);
             return null;
         }, done -> {
+            if (own[0].get()) {
+                return; // left meanwhile
+            }
             take(batch, own[0]);
             searchRun = null;
             showBanner(items.isEmpty() ? text("search.none", q) : text("search.done", q, Texts.number(items.size())));
@@ -1356,7 +1364,7 @@ final class MainWindow {
             copy = List.copyOf(batch);
             batch.clear();
         }
-        if (run != null && run.get()) {
+        if (run != null && run.get() || searching == null) {
             return;
         }
         items.addAll(copy);
@@ -1463,8 +1471,12 @@ final class MainWindow {
     void download(List<Remote.Entry> chosen, Path to) {
         Set<String> taken = new HashSet<>();
         for (Remote.Entry e : chosen) {
-            if (Files.exists(to.resolve(e.name()))) {
-                taken.add(e.name());
+            try {
+                if (Files.exists(Paths.local(to, e.name()))) {
+                    taken.add(e.name());
+                }
+            } catch (java.nio.file.AccessDeniedException x) {
+                // not a name here: it fails in the queue, with the reason
             }
         }
         Boolean replace = conflicts(taken);
@@ -1473,28 +1485,42 @@ final class MainWindow {
         }
         Remote r = remote;
         Connection c = current;
+        List<String> skipped = new ArrayList<>();
         work.run(text("busy.preparing"), cancel -> {
             List<Transfer> list = new ArrayList<>();
             for (Remote.Entry e : chosen) {
                 if (!replace && taken.contains(e.name())) {
                     continue;
                 }
-                if (e.folder()) {
-                    walkRemote(r, e.path(), Paths.local(to, e.name()), c, replace, list, cancel, 0);
-                } else {
-                    list.add(Transfer.of(c.id(), false, e.path(), Paths.local(to, e.name()).toString(), e.size(),
-                            replace));
+                try {
+                    if (e.folder()) {
+                        walkRemote(r, e.path(), Paths.local(to, e.name()), c, replace, list, skipped, cancel, 0);
+                    } else {
+                        list.add(Transfer.of(c.id(), false, e.path(), Paths.local(to, e.name()).toString(),
+                                e.size(), replace));
+                    }
+                } catch (Failure.Cancelled x) {
+                    throw x;
+                } catch (IOException x) {
+                    skipped.add(e.path());
                 }
             }
             return list;
-        }, list -> queued(list), x -> complain(text("download.failed", Texts.failure(x))));
+        }, list -> {
+            queued(list);
+            tellSkipped(skipped);
+        }, x -> complain(text("download.failed", Texts.failure(x))));
     }
 
     /** Folders deeper than this are taken for a loop of links on the server. */
     static final int DEEPEST = 64;
 
+    /**
+     * Puts the files of a folder of the share in the queue. A folder below that cannot be read, or
+     * cannot be made here, is left out and added to {@code skipped}; the rest goes.
+     */
     private static void walkRemote(Remote r, String path, Path local, Connection c, boolean replace,
-            List<Transfer> list, AtomicBoolean cancel, int depth) throws IOException {
+            List<Transfer> list, List<String> skipped, AtomicBoolean cancel, int depth) throws IOException {
         if (depth > DEEPEST) {
             throw new java.nio.file.FileSystemLoopException(path);
         }
@@ -1506,13 +1532,30 @@ final class MainWindow {
             if (Copier.isPart(e.name())) {
                 continue;
             }
-            if (e.folder()) {
-                walkRemote(r, e.path(), Paths.local(local, e.name()), c, replace, list, cancel, depth + 1);
-            } else {
-                list.add(Transfer.of(c.id(), false, e.path(), Paths.local(local, e.name()).toString(), e.size(),
-                        replace));
+            try {
+                if (e.folder()) {
+                    walkRemote(r, e.path(), Paths.local(local, e.name()), c, replace, list, skipped, cancel,
+                            depth + 1);
+                } else {
+                    list.add(Transfer.of(c.id(), false, e.path(), Paths.local(local, e.name()).toString(),
+                            e.size(), replace));
+                }
+            } catch (Failure.Cancelled x) {
+                throw x;
+            } catch (IOException x) {
+                skipped.add(e.path());
             }
         }
+    }
+
+    /** Says which folders were left out, as far as they fit. */
+    private void tellSkipped(List<String> skipped) {
+        if (skipped.isEmpty()) {
+            return;
+        }
+        List<String> shown = skipped.stream().limit(10).toList();
+        complain(text("transfers.skipped", Texts.number(skipped.size()), String.join("\n", shown)
+                + (skipped.size() > shown.size() ? "\n…" : "")));
     }
 
     void uploadChosen() {
@@ -1556,6 +1599,7 @@ final class MainWindow {
         Remote r = remote;
         Connection c = current;
         String into = folder;
+        List<String> skipped = new ArrayList<>();
         work.run(text("busy.preparing"), cancel -> {
             List<Transfer> list = new ArrayList<>();
             for (Path p : files) {
@@ -1563,21 +1607,30 @@ final class MainWindow {
                 if (!replace && taken.contains(name)) {
                     continue;
                 }
-                if (Files.isDirectory(p)) {
-                    walkLocal(r, p, Paths.join(into, name), c, replace, list, cancel);
-                } else if (Files.isRegularFile(p)) {
-                    list.add(Transfer.of(c.id(), true, Paths.join(into, name), p.toString(), Files.size(p), replace));
+                try {
+                    if (Files.isDirectory(p)) {
+                        walkLocal(r, p, Paths.join(into, name), c, replace, list, skipped, cancel);
+                    } else if (Files.isRegularFile(p)) {
+                        list.add(Transfer.of(c.id(), true, Paths.join(into, name), p.toString(), Files.size(p),
+                                replace));
+                    }
+                } catch (Failure.Cancelled x) {
+                    throw x;
+                } catch (IOException x) {
+                    skipped.add(p.toString());
                 }
             }
             return list;
         }, list -> {
             queued(list);
+            tellSkipped(skipped);
             refresh(); // the folders made for them
         }, x -> complain(text("upload.failed", Texts.failure(x))));
     }
 
+    /** As {@link #walkRemote}, from this computer to the share. */
     private static void walkLocal(Remote r, Path local, String path, Connection c, boolean replace,
-            List<Transfer> list, AtomicBoolean cancel) throws IOException {
+            List<Transfer> list, List<String> skipped, AtomicBoolean cancel) throws IOException {
         Remote.Entry there = r.find(path);
         if (there == null) {
             r.makeFolder(path);
@@ -1594,10 +1647,17 @@ final class MainWindow {
                     // as a sync does: a link to a folder above would go round for ever
                     continue;
                 }
-                if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    walkLocal(r, p, Paths.join(path, name), c, replace, list, cancel);
-                } else if (Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    list.add(Transfer.of(c.id(), true, Paths.join(path, name), p.toString(), Files.size(p), replace));
+                try {
+                    if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        walkLocal(r, p, Paths.join(path, name), c, replace, list, skipped, cancel);
+                    } else if (Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        list.add(Transfer.of(c.id(), true, Paths.join(path, name), p.toString(), Files.size(p),
+                                replace));
+                    }
+                } catch (Failure.Cancelled x) {
+                    throw x;
+                } catch (IOException x) {
+                    skipped.add(p.toString());
                 }
             }
         }

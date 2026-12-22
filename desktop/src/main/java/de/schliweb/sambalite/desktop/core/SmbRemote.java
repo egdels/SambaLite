@@ -435,6 +435,12 @@ public final class SmbRemote implements Remote {
         return description;
     }
 
+    @Override
+    public String where() {
+        return connection.server().toLowerCase(java.util.Locale.ROOT) + ":" + connection.port() + "/"
+                + connection.share() + "/" + connection.folder();
+    }
+
     private String described() {
         if (session == null || link == null) {
             return "";

@@ -100,7 +100,11 @@ def pdfium = tasks.register('pdfium') {
                 part.delete()
                 throw new GradleException("PDFium from $url has not the checksum it should have")
             }
-            part.renameTo(tgz)
+            // Files.move replaces a file that is there, which renameTo does not on Windows
+            java.nio.file.Files.move(part.toPath(), tgz.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        if (digest(tgz) != sha) {
+            throw new GradleException("PDFium in $tgz has not the checksum it should have")
         }
         def out = pdfiumFolder.get().asFile
         files.system.delete { it.delete(out) }

@@ -169,6 +169,10 @@ public final class App extends Application {
         try (var all = Files.list(open)) {
             for (Path p : all.toList()) {
                 if (Files.getLastModifiedTime(p).toMillis() < old) {
+                    // the copies are read-only, which Windows does not delete
+                    try (var all2 = Files.walk(p)) {
+                        all2.forEach(f -> f.toFile().setWritable(true));
+                    }
                     new de.schliweb.sambalite.desktop.core.FolderRemote(open).delete(p.getFileName().toString());
                 }
             }

@@ -41,7 +41,16 @@ public final class SyncState {
      * folder's files for deleted in the new one.
      */
     public static SyncState load(Path folder, Sync sync) throws IOException {
-        return load(folder, sync.id(), sync.connection() + "\n" + sync.local() + "\n" + sync.remote());
+        return load(folder, sync, "");
+    }
+
+    /**
+     * The same, also for the place the connection points to now ({@link Remote#where}): a
+     * connection changed to another server or share is not the one the state was made with.
+     */
+    public static SyncState load(Path folder, Sync sync, String where) throws IOException {
+        return load(folder, sync.id(),
+                sync.connection() + "\n" + where + "\n" + sync.local() + "\n" + sync.remote());
     }
 
     private static SyncState load(Path folder, String id, String of) throws IOException {

@@ -119,32 +119,14 @@ public final class Syncs implements AutoCloseable {
             save();
         }
         if (other) {
-            awaitStopped(sync.id());
+            // Not waited for: a run that is still going saves the state of the old folders, which a
+            // run of the new ones does not take (SyncState#load(Path, Sync, String)).
             SyncState.forget(folder, sync.id());
         }
         synchronized (this) {
             notifyAll();
         }
         tell(sync.id());
-    }
-
-    /**
-     * Waits until a run of it has stopped, so that it does not save the old state after it was
-     * forgotten. If it is still stuck after that, its state is of the old folders and is not taken
-     * for the new ones ({@link SyncState#load(Path, Sync)}).
-     */
-    private void awaitStopped(String id) {
-        long until = System.currentTimeMillis() + 30_000;
-        synchronized (this) {
-            while (status.containsKey(id) && System.currentTimeMillis() < until) {
-                try {
-                    wait(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
-        }
     }
 
     public void remove(String id) throws IOException {
@@ -244,7 +226,7 @@ public final class Syncs implements AutoCloseable {
         long started = System.currentTimeMillis();
         try {
             Remote remote = opener.open(s.connection());
-            SyncState state = SyncState.load(folder, s);
+            SyncState state = SyncState.load(folder, s, remote.where());
             return Syncer.run(s, remote, state, () -> stop.get() || closed, (path, done) -> {
                 synchronized (this) {
                     status.put(s.id(), new Status(s.id(), true, false, path, done));
@@ -254,6 +236,10 @@ public final class Syncs implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             return new Sync.Run(started, System.currentTimeMillis(), 0, 0, 0, 0, Failure.of(e).name(),
                     String.valueOf(e.getMessage()), null, List.of());
+        } catch (Error e) {
+            // one sync's trouble: the others go on, and its window does not show it running for ever
+            return new Sync.Run(started, System.currentTimeMillis(), 0, 0, 0, 0, Failure.OTHER.name(),
+                    e.toString(), null, List.of());
         }
     }
 

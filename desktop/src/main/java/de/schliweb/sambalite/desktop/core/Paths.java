@@ -73,7 +73,12 @@ public final class Paths {
             if (!isName(part)) {
                 throw new java.nio.file.AccessDeniedException(rel, null, "Not a name");
             }
-            p = p.resolve(part);
+            try {
+                p = p.resolve(part);
+            } catch (java.nio.file.InvalidPathException e) {
+                // a name this computer's file system does not take (on Windows "a?b", "draft ")
+                throw new java.nio.file.AccessDeniedException(rel, null, "Not a name here: " + e.getReason());
+            }
         }
         p = p.normalize();
         if (!p.startsWith(base) || p.equals(base) && !rel.isBlank()) {

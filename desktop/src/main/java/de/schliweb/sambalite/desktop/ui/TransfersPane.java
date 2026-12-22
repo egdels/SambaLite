@@ -148,7 +148,15 @@ final class TransfersPane {
         }
         if (chosen.size() == 1 && !chosen.get(0).up() && chosen.get(0).state() == Transfer.State.DONE) {
             Path file = Path.of(chosen.get(0).local());
-            list.add(MainWindow.item("transfers.open", null, () -> window.showFile.accept(file)));
+            // marked as from elsewhere first, as when opened from the share's list
+            list.add(MainWindow.item("transfers.open", null, () -> {
+                Thread t = new Thread(() -> {
+                    App.markFromElsewhere(file);
+                    javafx.application.Platform.runLater(() -> window.showFile.accept(file));
+                }, "mark");
+                t.setDaemon(true);
+                t.start();
+            }));
             list.add(MainWindow.item("transfers.showFolder", null, () -> window.showFile.accept(file.getParent())));
         }
         return list;

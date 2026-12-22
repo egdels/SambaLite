@@ -43,6 +43,8 @@ final class Sessions implements Transfers.Opener, AutoCloseable {
     final Secrets secrets;
     final Dialer dialer;
     private final Map<String, Remote> open = new HashMap<>();
+    /** Counted up when a connection is forgotten: a share dialled before that is not kept. */
+    private final Map<String, Integer> generation = new HashMap<>();
 
     Sessions(Connections connections, Secrets secrets, Dialer dialer) {
         this.connections = connections;
@@ -75,15 +77,28 @@ final class Sessions implements Transfers.Opener, AutoCloseable {
 
     /** Opens a share with a password given now, and keeps it open. */
     Remote open(Connection c, String password) throws IOException {
-        Remote made = dialer.dial(c, password);
+        int before;
         synchronized (this) {
-            Remote had = open.putIfAbsent(c.id(), made);
-            if (had != null) {
-                made.close();
+            before = generation.getOrDefault(c.id(), 0);
+        }
+        Remote made = dialer.dial(c, password);
+        Connection now = connections.get(c.id());
+        synchronized (this) {
+            if (generation.getOrDefault(c.id(), 0) == before && (now == null || c.equals(now))) {
+                Remote had = open.putIfAbsent(c.id(), made);
+                if (had == null) {
+                    return made;
+                }
+                closeLater(made);
                 return had;
             }
         }
-        return made;
+        // its settings changed while it was dialled: not with the old ones
+        closeLater(made);
+        if (now == null) {
+            throw new NoSuchFileException(c.id(), null, "Connection removed");
+        }
+        return open(now, password);
     }
 
     /** The share if it is open. */
@@ -96,14 +111,27 @@ final class Sessions implements Transfers.Opener, AutoCloseable {
         Remote r;
         synchronized (this) {
             r = open.remove(id);
+            generation.merge(id, 1, Integer::sum);
         }
         if (r != null) {
+            closeLater(r);
+        }
+    }
+
+    /**
+     * Closes a share away from the caller: signing off waits for the server, up to a minute when the
+     * connection has just died, and the caller is mostly the window's thread.
+     */
+    private static void closeLater(Remote r) {
+        Thread t = new Thread(() -> {
             try {
                 r.close();
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 // it is gone anyway
             }
-        }
+        }, "close");
+        t.setDaemon(true);
+        t.start();
     }
 
     @Override

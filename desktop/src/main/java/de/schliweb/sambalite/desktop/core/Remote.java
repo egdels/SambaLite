@@ -55,6 +55,14 @@ public interface Remote extends Closeable {
     /** Sets the time a file was last changed, where the server lets it. */
     void setModified(String path, long modified) throws IOException;
 
+    /**
+     * Where the files are: the server, port, share and folder. Changes when a connection is made to
+     * point elsewhere, so that a sync does not take what it knew of the old place for this one.
+     */
+    default String where() {
+        return describe();
+    }
+
     /** What the connection is, e.g. "SMB 3.1.1, AES-128-GCM", for showing. */
     String describe();
 

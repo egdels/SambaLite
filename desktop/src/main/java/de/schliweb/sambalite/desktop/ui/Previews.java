@@ -126,7 +126,21 @@ final class Previews implements AutoCloseable {
                 if (!wanted.getAsBoolean()) {
                     return;
                 }
-                Image made = load(remote, e, key);
+                Image made;
+                try {
+                    made = load(remote, e, key);
+                } catch (IOException x) {
+                    // not read this time: asked for again when shown again, unless it cannot be read
+                    // at all, which is remembered while the app runs
+                    var kind = de.schliweb.sambalite.desktop.core.Failure.of(x);
+                    if (kind == de.schliweb.sambalite.desktop.core.Failure.MISSING
+                            || kind == de.schliweb.sambalite.desktop.core.Failure.DENIED) {
+                        synchronized (this) {
+                            none.add(key);
+                        }
+                    }
+                    return;
+                }
                 synchronized (this) {
                     if (made == null) {
                         none.add(key);
@@ -175,7 +189,11 @@ final class Previews implements AutoCloseable {
         }
     }
 
-    private Image load(Remote remote, Remote.Entry e, String key) {
+    /**
+     * The preview, or {@code null} if there can be none (remembered). Fails when the file could not
+     * be read, as when the connection broke: that is not remembered.
+     */
+    private Image load(Remote remote, Remote.Entry e, String key) throws IOException {
         Path file = cache.resolve(key + ".px");
         Path nothing = cache.resolve(key + ".none");
         try {
@@ -190,9 +208,9 @@ final class Previews implements AutoCloseable {
         } catch (IOException ignored) {
             // made anew
         }
+        byte[] bytes = readAll(remote, e.path(), MOST);
         Image made = null;
         try {
-            byte[] bytes = readAll(remote, e.path(), MOST);
             made = Kind.of(e.name()) == Kind.PDF ? page(Pdf.get().render(bytes, 0, SIZE, SIZE)) : image(bytes, SIZE);
         } catch (Pdf.Unavailable x) {
             return null; // not on this system; nothing to remember on disk

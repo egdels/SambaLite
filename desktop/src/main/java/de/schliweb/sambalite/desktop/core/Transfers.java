@@ -400,7 +400,7 @@ public final class Transfers implements AutoCloseable {
                 Remote remote = opener.open(t.connection());
                 String folder = Paths.parent(t.remote());
                 for (Remote.Entry e : remote.list(folder)) {
-                    if (!e.folder() && e.name().startsWith(t.name() + ".") && Copier.isPart(e.name())) {
+                    if (!e.folder() && Copier.isPartOf(e.name(), t.name())) {
                         remote.delete(e.path());
                     }
                 }
@@ -410,7 +410,7 @@ public final class Transfers implements AutoCloseable {
                 if (Files.isDirectory(folder)) {
                     try (DirectoryStream<Path> parts = Files.newDirectoryStream(folder,
                             p -> { String n = p.getFileName().toString();
-                                return n.startsWith(target.getFileName() + ".") && Copier.isPart(n); })) {
+                                return Copier.isPartOf(n, target.getFileName().toString()); })) {
                         for (Path p : parts) {
                             Files.deleteIfExists(p);
                         }

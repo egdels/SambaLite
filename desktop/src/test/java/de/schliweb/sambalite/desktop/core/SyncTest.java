@@ -456,4 +456,31 @@ public class SyncTest {
 
         assertTrue(Files.exists(there("a.txt/drin.txt")));
     }
+
+    @Test
+    public void theStateOfAnotherServerIsAsNone() throws IOException {
+        Sync s = sync(Sync.Direction.UP, true, false);
+        SyncState state = SyncState.load(data, s, "nas:445/Data/");
+        state.put("a.txt", 1, then, 1, then);
+        state.save();
+
+        assertEquals(Set.of("a.txt"), SyncState.load(data, s, "nas:445/Data/").paths());
+        assertTrue(SyncState.load(data, s, "neu:445/Data/").paths().isEmpty());
+    }
+
+    @Test
+    public void aMirrorFromTheShareDeletesAFileWhoseNameIsDecomposedHere() throws IOException {
+        String nfd = Normalizer.normalize("Bücher.txt", Normalizer.Form.NFD);
+        write(there(nfd), "b", then);
+        write(there("bleibt.txt"), "x", then); // an empty share holds a mirror back
+        Sync s = sync(Sync.Direction.DOWN, true, false);
+        assertEquals(2, run(s).downloaded());
+        Files.delete(there(nfd));
+
+        run(s);
+
+        try (Stream<Path> all = Files.list(here)) {
+            assertEquals(List.of("bleibt.txt"), all.map(p -> p.getFileName().toString()).toList());
+        }
+    }
 }

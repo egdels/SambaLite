@@ -402,8 +402,7 @@ public final class Syncer {
     }
 
     private boolean goneOnShare(String rel) throws IOException {
-        String path = Paths.join(remoteRoot, rel);
-        Remote.Entry e = remote.find(path);
+        Remote.Entry e = findThere(rel);
         if (e == null || e.folder()) {
             // a folder where the file was has been put there since: not this sync's to delete
             return true;
@@ -411,10 +410,10 @@ public final class Syncer {
         if (sync.trash()) {
             String into = Paths.join(trashRemote(), rel);
             makeRemoteFolders(Paths.parent(into));
-            remote.rename(path, into, false);
+            remote.rename(e.path(), into, false);
             line(Sync.Action.TRASHED, rel, null);
         } else {
-            remote.delete(path);
+            remote.delete(e.path());
             line(Sync.Action.DELETED, rel, null);
         }
         removed++;
@@ -422,8 +421,8 @@ public final class Syncer {
     }
 
     private boolean goneHere(String rel) throws IOException {
-        Path p = Paths.local(localRoot, rel);
-        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+        Path p = findHere(rel);
+        if (p == null || Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
             return true;
         }
         if (sync.trash()) {
@@ -439,8 +438,69 @@ public final class Syncer {
         return true;
     }
 
+    /**
+     * The file here of a path the state knows, or {@code null}: the state keeps names composed
+     * (NFC), the folder may have them decomposed, as names from macOS often are.
+     */
+    private Path findHere(String rel) throws IOException {
+        Path exact = Paths.local(localRoot, rel);
+        if (Files.exists(exact, LinkOption.NOFOLLOW_LINKS)) {
+            return exact;
+        }
+        Path dir = localRoot;
+        for (String part : rel.split("/")) {
+            Path next = null;
+            try (Stream<Path> s = Files.list(dir)) {
+                for (Path c : (Iterable<Path>) s::iterator) {
+                    if (nfc(c.getFileName().toString()).equals(part)) {
+                        next = c;
+                        break;
+                    }
+                }
+            } catch (IOException e) {
+                return null;
+            }
+            if (next == null) {
+                return null;
+            }
+            dir = next;
+        }
+        return dir;
+    }
+
+    /** The entry of the share of a path the state knows, or {@code null}; see {@link #findHere}. */
+    private Remote.Entry findThere(String rel) throws IOException {
+        Remote.Entry exact = remote.find(Paths.join(remoteRoot, rel));
+        if (exact != null) {
+            return exact;
+        }
+        String dir = remoteRoot;
+        Remote.Entry at = null;
+        for (String part : rel.split("/")) {
+            at = null;
+            try {
+                for (Remote.Entry e : remote.list(dir)) {
+                    if (nfc(e.name()).equals(part)) {
+                        at = e;
+                        break;
+                    }
+                }
+            } catch (java.nio.file.NoSuchFileException e) {
+                return null;
+            }
+            if (at == null) {
+                return null;
+            }
+            dir = at.path();
+        }
+        return at;
+    }
+
     /** Takes away folders of the share that are gone here and are empty now. Whether this one is empty. */
     private boolean pruneShare(String rdir, String rel, Set<String> source) throws IOException {
+        if (depth(rel) >= DEEPEST) {
+            return false; // a loop of links on the server
+        }
         List<Remote.Entry> all;
         try {
             all = remote.list(rdir);
