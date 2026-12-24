@@ -14,6 +14,7 @@ import androidx.annotation.NonNull;
 import dagger.BindsInstance;
 import dagger.Component;
 import de.schliweb.sambalite.SambaLiteApp;
+import de.schliweb.sambalite.stream.MediaStreamManager;
 import de.schliweb.sambalite.ui.FileBrowserActivity;
 import de.schliweb.sambalite.ui.MainActivity;
 import de.schliweb.sambalite.ui.ShareReceiverActivity;
@@ -42,6 +43,9 @@ public interface AppComponent {
 
   /** Injects dependencies into the SystemMonitorActivity. */
   void inject(@NonNull SystemMonitorActivity activity);
+
+  /** Provides the application-wide video streaming manager. */
+  MediaStreamManager mediaStreamManager();
 
   /** Builder for the AppComponent. */
   @Component.Builder

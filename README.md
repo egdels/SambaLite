@@ -42,6 +42,7 @@ apksigner verify --print-certs SambaLite-vX.Y.Z.apk
 | File Browsing          | ✅     | Navigate through folders and files              |
 | Download/Upload        | ✅     | Transfer files between device and share         |
 | Open Files             | ✅     | Open files directly from the share              |
+| Video Streaming        | ✅     | Open video files directly from the share in an external player without downloading them first |
 | Share Files/Text       | ✅     | Share files and text to SMB shares              |
 | Delete/Rename          | ✅     | Basic file operations with confirmation         |
 | Search with Wildcards  | ✅     | Find files using * and ? wildcards              |

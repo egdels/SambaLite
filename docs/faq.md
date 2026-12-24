@@ -95,4 +95,15 @@ guest account = nobody
 ```
 ---
 
+## 11. **How do I play a video directly from my Samba share without downloading it?**
+
+Open the file action dialog for the video and choose **Open**. Instead of downloading the file first, SambaLite exposes it to the external player as a read-only `content://` stream backed directly by the SMB share. The player can seek while the file stays on the server; no full copy is saved on the device.
+
+- **Download** saves a permanent local copy. Other file types are still downloaded to the temporary open-file cache before they are opened.
+- Only one stream is active at a time; starting another replaces it, and a stream stops automatically after 5 minutes without player activity.
+- Subtitles embedded in the video are handled by the external player; separate subtitle files (`.srt`/`.vtt`) on the share are not supported yet.
+- Codec support depends on the selected player and device. If no compatible player is installed, SambaLite shows an error and does not download the video.
+
+---
+
 *This FAQ will be updated regularly.*

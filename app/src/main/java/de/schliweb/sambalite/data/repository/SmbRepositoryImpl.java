@@ -62,6 +62,9 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final int TRANSFER_BUFFER_SIZE = 8 * 1024 * 1024;
   // Copy buffer used when shoveling bytes between SMB streams and local files.
   private static final int COPY_BUFFER_SIZE = 256 * 1024;
+  // Retry limits for long-lived streaming reads and for opening a stream.
+  private static final int MAX_STREAM_OPEN_ATTEMPTS = 3;
+  private static final int MAX_STREAM_READ_ATTEMPTS = 3;
 
   @NonNull private final SMBClient smbClient;
 
@@ -1227,6 +1230,210 @@ public class SmbRepositoryImpl implements SmbRepository {
             return out.toByteArray();
           }
         });
+  }
+
+  @Override
+  public @NonNull SmbFileStream openFileStream(
+      @NonNull SmbConnection connection, @NonNull String remotePath) throws Exception {
+    String filePath = getPathWithoutShare(remotePath);
+    String connectionId = cacheKey(connection);
+    Exception lastException = null;
+    for (int attempt = 1; attempt <= MAX_STREAM_OPEN_ATTEMPTS; attempt++) {
+      CachedShare cached = null;
+      boolean activeAcquired = false;
+      try {
+        cached = getOrCreateShare(connection);
+        cached.activeOperations.incrementAndGet();
+        activeAcquired = true;
+        File remoteFile =
+            cached.share.openFile(
+                filePath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null);
+        long size;
+        try {
+          size = remoteFile.getFileInformation().getStandardInformation().getEndOfFile();
+        } catch (Exception e) {
+          try {
+            remoteFile.close();
+          } catch (Exception ignored) {
+          }
+          throw e;
+        }
+        return new SmbFileStreamImpl(connection, connectionId, filePath, cached, remoteFile, size);
+      } catch (Exception e) {
+        lastException = e;
+        if (activeAcquired) {
+          if (!leavesSessionUsable(e)) {
+            retireCachedShare(connectionId, cached);
+          }
+          releaseCachedShare(cached);
+        }
+        if (attempt >= MAX_STREAM_OPEN_ATTEMPTS || leavesSessionUsable(e)) {
+          break;
+        }
+        try {
+          Thread.sleep(300L * attempt);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Stream open interrupted", ie);
+        }
+      }
+    }
+    throw new IOException("Failed to open SMB stream: " + remotePath, lastException);
+  }
+
+  /** A read-only SMB file handle that keeps its cached share busy until it is closed. */
+  private final class SmbFileStreamImpl implements SmbFileStream {
+    private final SmbConnection connection;
+    private final String connectionId;
+    private final String filePath;
+    private final long size;
+    private final Object readLock = new Object();
+
+    private volatile boolean closed;
+    private CachedShare cachedShare;
+    private File remoteFile;
+
+    SmbFileStreamImpl(
+        SmbConnection connection,
+        String connectionId,
+        String filePath,
+        CachedShare cachedShare,
+        File remoteFile,
+        long size) {
+      this.connection = connection;
+      this.connectionId = connectionId;
+      this.filePath = filePath;
+      this.cachedShare = cachedShare;
+      this.remoteFile = remoteFile;
+      this.size = size;
+    }
+
+    @Override
+    public long getSize() {
+      return size;
+    }
+
+    @Override
+    public int read(long offset, byte[] buffer, int length) throws IOException {
+      if (buffer == null) {
+        throw new NullPointerException("buffer");
+      }
+      if (length < 0 || length > buffer.length) {
+        throw new IllegalArgumentException("Invalid read length: " + length);
+      }
+      if (length == 0) {
+        return 0;
+      }
+      if (offset < 0) {
+        throw new IOException("Negative read offset: " + offset);
+      }
+      long available = size - offset;
+      if (available <= 0) {
+        return 0;
+      }
+      int toRead = (int) Math.min((long) length, available);
+      synchronized (readLock) {
+        Exception lastException = null;
+        for (int attempt = 1; attempt <= MAX_STREAM_READ_ATTEMPTS; attempt++) {
+          if (closed) {
+            throw new IOException("Stream is closed");
+          }
+          try {
+            ensureOpen();
+            int read = remoteFile.read(buffer, offset, 0, toRead);
+            return Math.max(0, read);
+          } catch (Exception e) {
+            lastException = e;
+            boolean rejected = leavesSessionUsable(e);
+            dropHandle(!rejected);
+            LogUtils.w(
+                "SmbRepositoryImpl",
+                "Stream read failed (attempt "
+                    + attempt
+                    + "/"
+                    + MAX_STREAM_READ_ATTEMPTS
+                    + ") at offset "
+                    + offset
+                    + " for "
+                    + filePath
+                    + ": "
+                    + e.getMessage());
+            if (closed || rejected || attempt >= MAX_STREAM_READ_ATTEMPTS) {
+              break;
+            }
+            try {
+              Thread.sleep(300L * attempt);
+            } catch (InterruptedException ie) {
+              Thread.currentThread().interrupt();
+              throw new IOException("Stream read interrupted", ie);
+            }
+          }
+        }
+        throw new IOException("Failed to read SMB stream: " + filePath, lastException);
+      }
+    }
+
+    private void ensureOpen() throws Exception {
+      if (remoteFile != null) {
+        return;
+      }
+      CachedShare cached = getOrCreateShare(connection);
+      cached.activeOperations.incrementAndGet();
+      try {
+        File file =
+            cached.share.openFile(
+                filePath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null);
+        cachedShare = cached;
+        remoteFile = file;
+      } catch (Exception e) {
+        if (!leavesSessionUsable(e)) {
+          retireCachedShare(connectionId, cached);
+        }
+        releaseCachedShare(cached);
+        throw e;
+      }
+    }
+
+    private void dropHandle(boolean retireShare) {
+      File file = remoteFile;
+      remoteFile = null;
+      CachedShare cached = cachedShare;
+      cachedShare = null;
+      if (file != null) {
+        try {
+          file.close();
+        } catch (Exception e) {
+          LogUtils.w("SmbRepositoryImpl", "Error closing stream file handle: " + e.getMessage());
+        }
+      }
+      if (cached != null) {
+        if (retireShare) {
+          retireCachedShare(connectionId, cached);
+        }
+        releaseCachedShare(cached);
+      }
+    }
+
+    @Override
+    public void close() {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      synchronized (readLock) {
+        dropHandle(false);
+      }
+    }
   }
 
   @Override

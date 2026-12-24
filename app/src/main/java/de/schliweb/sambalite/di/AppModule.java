@@ -18,6 +18,7 @@ import de.schliweb.sambalite.data.repository.ConnectionRepository;
 import de.schliweb.sambalite.data.repository.ConnectionRepositoryImpl;
 import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.data.repository.SmbRepositoryImpl;
+import de.schliweb.sambalite.stream.MediaStreamManager;
 import de.schliweb.sambalite.sync.SyncManager;
 import de.schliweb.sambalite.sync.SyncRepository;
 import de.schliweb.sambalite.ui.FileBrowserState;
@@ -52,6 +53,14 @@ public class AppModule {
   SmbRepository provideSmbRepository(SmbRepositoryImpl repository) {
     LogUtils.d("AppModule", "Providing SmbRepository implementation");
     return repository;
+  }
+
+  /** Provides the MediaStreamManager for streaming videos to external players. */
+  @Provides
+  @Singleton
+  MediaStreamManager provideMediaStreamManager(Context context, SmbRepository smbRepository) {
+    LogUtils.d("AppModule", "Providing MediaStreamManager");
+    return new MediaStreamManager(context, smbRepository);
   }
 
   /** Provides the ConnectionRepository implementation. */

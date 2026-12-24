@@ -36,6 +36,7 @@ import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.di.AppComponent;
 import de.schliweb.sambalite.security.AccessGate;
 import de.schliweb.sambalite.security.BiometricAuthHelper;
+import de.schliweb.sambalite.stream.MediaStreamManager;
 import de.schliweb.sambalite.sync.SyncConfig;
 import de.schliweb.sambalite.sync.SyncDirection;
 import de.schliweb.sambalite.sync.SyncManager;
@@ -44,6 +45,8 @@ import de.schliweb.sambalite.transfer.TransferWorker;
 import de.schliweb.sambalite.ui.controllers.*;
 import de.schliweb.sambalite.ui.operations.FileOperationsViewModel;
 import de.schliweb.sambalite.ui.utils.PreferenceUtils;
+import de.schliweb.sambalite.util.EnhancedFileUtils;
+import de.schliweb.sambalite.util.FileOpener;
 import de.schliweb.sambalite.util.KeyboardUtils;
 import de.schliweb.sambalite.util.LogUtils;
 import de.schliweb.sambalite.util.PreferencesManager;
@@ -89,6 +92,11 @@ public class FileBrowserActivity extends AppCompatActivity
   private SyncRunState syncRunState = SyncRunState.from(null);
 
   @Inject SmbRepository smbRepository;
+
+  @Inject MediaStreamManager mediaStreamManager;
+
+  /** Request id of a video stream currently being prepared, or -1. */
+  long pendingStreamRequestId = -1;
 
   private ThumbnailManager thumbnailManager;
 
@@ -2421,6 +2429,12 @@ public class FileBrowserActivity extends AppCompatActivity
     super.onDestroy();
     LogUtils.d("FileBrowserActivity", "onDestroy called");
 
+    if (pendingStreamRequestId != -1 && mediaStreamManager != null) {
+      long requestId = pendingStreamRequestId;
+      pendingStreamRequestId = -1;
+      mediaStreamManager.cancelRequest(requestId);
+    }
+
     fileOperationsController.removeListener(this);
 
     // Clear View references in singleton UIState to prevent memory leaks
@@ -2450,7 +2464,57 @@ public class FileBrowserActivity extends AppCompatActivity
   @Override
   public void onOpenRequested(@NonNull SmbFileItem file) {
     LogUtils.d("FileBrowserActivity", "Open requested for: " + file.getName());
-    openFileFromServer(file);
+    if (EnhancedFileUtils.isVideoFile(file.getName())) {
+      openVideoStream(file);
+    } else {
+      openFileFromServer(file);
+    }
+  }
+
+  /** Streams a video directly from the share to an external player without downloading it. */
+  private void openVideoStream(@NonNull SmbFileItem file) {
+    SmbConnection connection = fileListViewModel != null ? fileListViewModel.getConnection() : null;
+    if (connection == null) {
+      progressController.showError(file.getName(), getString(R.string.invalid_file_or_connection));
+      return;
+    }
+    progressController.showDetailedProgressDialog(
+        String.format(getString(R.string.opening_file), file.getName()),
+        getString(R.string.preparing_ellipsis));
+    progressController.setDetailedProgressDialogCancelAction(
+        () -> {
+          if (pendingStreamRequestId != -1) {
+            long requestId = pendingStreamRequestId;
+            pendingStreamRequestId = -1;
+            mediaStreamManager.cancelRequest(requestId);
+          }
+        });
+    pendingStreamRequestId =
+        mediaStreamManager.startStream(
+            connection,
+            file,
+            new MediaStreamManager.StartCallback() {
+              @Override
+              public void onReady(@NonNull MediaStreamManager.StreamInfo info) {
+                if (isFinishing() || isDestroyed()) return;
+                pendingStreamRequestId = -1;
+                progressController.hideDetailedProgressDialog();
+                if (!FileOpener.openUri(
+                    FileBrowserActivity.this, info.getUri(), info.getMimeType())) {
+                  mediaStreamManager.stopActiveSession();
+                  progressController.showError(
+                      file.getName(), getString(R.string.no_app_to_open_file));
+                }
+              }
+
+              @Override
+              public void onError(@NonNull String message) {
+                if (isFinishing() || isDestroyed()) return;
+                pendingStreamRequestId = -1;
+                progressController.hideDetailedProgressDialog();
+                progressController.showError(file.getName(), message);
+              }
+            });
   }
 
   /** Downloads a file to the local cache and opens it with an appropriate external app. */
@@ -2474,7 +2538,7 @@ public class FileBrowserActivity extends AppCompatActivity
                 localFile,
                 () -> fileListController.refreshFileItem(file.getPath()));
           }
-          if (!de.schliweb.sambalite.util.FileOpener.openFile(this, localFile)) {
+          if (!FileOpener.openFile(this, localFile)) {
             progressController.showError(file.getName(), getString(R.string.no_app_to_open_file));
           }
         },
