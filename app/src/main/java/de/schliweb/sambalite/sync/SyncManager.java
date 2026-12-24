@@ -438,6 +438,32 @@ public class SyncManager {
   public void cancelPeriodicSync() {
     LogUtils.i(TAG, "Cancelling periodic sync");
     WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME);
+    WorkManager.getInstance(context).cancelUniqueWork(WIFI_CATCH_UP_WORK_NAME);
+  }
+
+  /** Unique work name of the run that catches up on syncs skipped for lack of WiFi. */
+  static final String WIFI_CATCH_UP_WORK_NAME = UNIQUE_WORK_NAME + "_wifi_catch_up";
+
+  /**
+   * Catches up on the syncs a periodic run skipped for lack of WiFi (#54): one run as soon as an
+   * unmetered network is there, instead of waiting a whole interval (a day, say) for the next
+   * periodic run, which may find no WiFi again. It syncs only what is due, as a periodic run does.
+   */
+  public void scheduleWifiCatchUp() {
+    LogUtils.i(TAG, "Scheduling a sync for when WiFi is back");
+    Constraints constraints =
+        new Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build();
+    OneTimeWorkRequest request =
+        new OneTimeWorkRequest.Builder(FolderSyncWorker.class)
+            .setConstraints(constraints)
+            .setInputData(
+                new androidx.work.Data.Builder()
+                    .putBoolean(FolderSyncWorker.KEY_WIFI_CATCH_UP, true)
+                    .build())
+            .addTag(UNIQUE_WORK_NAME)
+            .build();
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork(WIFI_CATCH_UP_WORK_NAME, ExistingWorkPolicy.KEEP, request);
   }
 
   /**

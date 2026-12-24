@@ -11,6 +11,11 @@ import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.Environment;
 import androidx.work.ListenableWorker;
+import androidx.work.NetworkType;
+import androidx.work.WorkInfo;
+import androidx.work.WorkManager;
+import androidx.work.testing.SynchronousExecutor;
+import androidx.work.testing.WorkManagerTestInitHelper;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.work.testing.TestWorkerBuilder;
 import de.schliweb.sambalite.data.model.SmbConnection;
@@ -152,7 +157,68 @@ public class FolderSyncWorkerWifiTest {
     assertEquals(SyncErrorCategory.CONNECTION_MISSING, latest.getFailureCategory());
   }
 
+  /**
+   * #54: a daily WiFi-only sync whose periodic run finds no WiFi waits for WiFi, not for the next
+   * day: one catch-up run is queued for an unmetered network.
+   */
+  @Test
+  public void periodicRun_wifiOnlySkipped_queuesACatchUpForWifi() throws Exception {
+    WorkManager workManager = initWorkManager();
+    saveConnectionAndConfig(true, 24 * 60);
+    useCellular();
+
+    ListenableWorker.Result result = runPeriodic(false);
+
+    assertTrue(result.getOutputData().getBoolean(FolderSyncWorker.KEY_SKIPPED_WIFI_ONLY, false));
+    List<WorkInfo> queued =
+        workManager.getWorkInfosForUniqueWork(SyncManager.WIFI_CATCH_UP_WORK_NAME).get();
+    assertEquals(1, queued.size());
+    assertEquals(WorkInfo.State.ENQUEUED, queued.get(0).getState());
+    assertEquals(NetworkType.UNMETERED, queued.get(0).getConstraints().getRequiredNetworkType());
+  }
+
+  /** The catch-up run itself queues no further one, so a non-WiFi unmetered network loops not. */
+  @Test
+  public void catchUpRun_wifiOnlySkippedAgain_queuesNoFurtherCatchUp() throws Exception {
+    WorkManager workManager = initWorkManager();
+    saveConnectionAndConfig(true, 24 * 60);
+    useCellular();
+
+    runPeriodic(true);
+
+    assertTrue(
+        workManager.getWorkInfosForUniqueWork(SyncManager.WIFI_CATCH_UP_WORK_NAME).get().isEmpty());
+  }
+
+  private static WorkManager initWorkManager() {
+    Context context = ApplicationProvider.getApplicationContext();
+    WorkManagerTestInitHelper.initializeTestWorkManager(
+        context,
+        new androidx.work.Configuration.Builder()
+            .setExecutor(new SynchronousExecutor())
+            .build());
+    return WorkManager.getInstance(context);
+  }
+
+  private ListenableWorker.Result runPeriodic(boolean catchUp) {
+    FolderSyncWorker periodic =
+        TestWorkerBuilder.from(
+                ApplicationProvider.getApplicationContext(),
+                FolderSyncWorker.class,
+                Executors.newSingleThreadExecutor())
+            .setInputData(
+                new androidx.work.Data.Builder()
+                    .putBoolean(FolderSyncWorker.KEY_WIFI_CATCH_UP, catchUp)
+                    .build())
+            .build();
+    return periodic.doWork();
+  }
+
   private void saveConnectionAndConfig(boolean wifiOnly) {
+    saveConnectionAndConfig(wifiOnly, 0); // MANUAL SYNC
+  }
+
+  private void saveConnectionAndConfig(boolean wifiOnly, int intervalMinutes) {
     Context context = ApplicationProvider.getApplicationContext();
     // Enough free space, so an attempted sync gets past the disk check
     int blocks = (int) (512L * 1024 * 1024 / 4096);
@@ -177,7 +243,7 @@ public class FolderSyncWorkerWifiTest {
     config.setConnectionId("conn1");
     config.setWifiOnly(wifiOnly);
     config.setEnabled(true);
-    config.setIntervalMinutes(0); // MANUAL SYNC
+    config.setIntervalMinutes(intervalMinutes);
     config.setLocalFolderUri("content://com.android.externalstorage.documents/tree/primary%3ASync");
     config.setRemotePath("/sync");
     new SyncRepository(context).saveSyncConfig(config);

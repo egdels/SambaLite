@@ -133,6 +133,9 @@ public class FolderSyncWorker extends Worker {
   /** Input flag: run a "Sync Now" once even if the config is restricted to WiFi. */
   public static final String KEY_IGNORE_WIFI_ONLY = "ignore_wifi_only";
 
+  /** Input key: this run catches up on syncs a periodic run skipped for lack of WiFi (#54). */
+  public static final String KEY_WIFI_CATCH_UP = "wifi_catch_up";
+
   /** Progress keys: the config being synced, files done, files of the previous run, path. */
   public static final String KEY_PROGRESS_CONFIG_ID = "progress_config_id";
 
@@ -471,6 +474,17 @@ public class FolderSyncWorker extends Worker {
           LogUtils.w(TAG, "Could not record the sync result: " + e.getMessage());
         }
         lock.unlock();
+      }
+    }
+
+    // A periodic run skipped a WiFi-only sync: catch up as soon as WiFi is back rather than an
+    // interval later. Not from a catch-up run itself, so that an unmetered network that is not
+    // WiFi (Ethernet, say) cannot start one run after the other.
+    if (skippedWifiOnly && !isManualSync && !getInputData().getBoolean(KEY_WIFI_CATCH_UP, false)) {
+      try {
+        new SyncManager(getApplicationContext(), syncRepository).scheduleWifiCatchUp();
+      } catch (RuntimeException e) {
+        LogUtils.w(TAG, "Could not schedule the WiFi catch-up: " + e.getMessage());
       }
     }
 
