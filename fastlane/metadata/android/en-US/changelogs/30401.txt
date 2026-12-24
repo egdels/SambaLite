@@ -1,5 +1,7 @@
-- Fixed: Uploaded photos and videos keep their location. SambaLite asks once for Android's permission to read it (issue #55).
-- Fixed: Folder syncs no longer upload photos from Android's trash (issue #56).
-- Fixed: A crash when a connection with "Asynchronous transport" broke.
-- Fixed: "Scan" for servers could make the app stop responding on slow devices.
-- Fixed: A two-way sync could overwrite a newer version from another device.
+- Uploaded photos and videos keep their location (#55).
+- Folder syncs no longer upload photos from Android's trash (#56).
+- A WiFi-only sync that found no WiFi runs as soon as WiFi is back (#54).
+- "Do not show again" for the notifications question (#58).
+- Two-way syncs no longer overwrite a newer version with an older one.
+- Fixed a crash when an "Asynchronous transport" connection broke.
+- "Scan" no longer makes slow devices stop responding.

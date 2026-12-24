@@ -298,12 +298,14 @@ public class NetworkSearchDialog {
       int scannedHosts;
       int totalHosts;
       String currentHost;
+      // Cleared before the values are read: an update that comes in meanwhile schedules its own
+      // showing, instead of being lost behind this one
+      progressShowing.set(false);
       synchronized (this) {
         scannedHosts = latestScanned;
         totalHosts = latestTotal;
         currentHost = latestHost;
       }
-      progressShowing.set(false);
       if (closed || !scanRunning || totalHosts <= 0) return;
       progressIndicator.setProgress((int) ((scannedHosts / (float) totalHosts) * 100));
       progressText.setText(
@@ -334,6 +336,8 @@ public class NetworkSearchDialog {
       activity.runOnUiThread(
           () -> {
             LogUtils.i(TAG, "Port scan completed with " + servers.size() + " servers");
+            // The last progress, which may still wait for its turn
+            showProgress();
             scanRunning = false;
             onSearchEnded();
           });

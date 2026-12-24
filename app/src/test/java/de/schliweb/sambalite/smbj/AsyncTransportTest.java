@@ -137,12 +137,20 @@ public class AsyncTransportTest {
 
   @Test
   public void aWriteThatTimesOutIsNotTriedAgain() throws Exception {
-    AsyncDirectTcpTransport<SMB2PacketData, SMB2Packet> transport = transport(500);
+    // The timeout is set after connecting: given to the constructor it applies to the reader too,
+    // whose read times out first and closes the channel, so the write would fail for that reason
+    AsyncDirectTcpTransport<SMB2PacketData, SMB2Packet> transport = transport(0);
     transport.connect((InetSocketAddress) server.getLocalSocketAddress());
+    transport.setSoTimeout(500);
     Socket peer = server.accept();
     transport.write(new SMB2Packet());
 
     await(() -> !reported.isEmpty());
+    assertTrue(
+        "the write timed out: " + reported,
+        reported.get(0) instanceof java.nio.channels.InterruptedByTimeoutException
+            || reported.get(0).getCause()
+                instanceof java.nio.channels.InterruptedByTimeoutException);
     assertEquals("nothing thrown on the channel group's threads", List.of(), uncaught);
     assertFalse("a connection with a failed write is not connected", transport.isConnected());
     try {
