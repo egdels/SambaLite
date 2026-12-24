@@ -2,3 +2,4 @@
 - Fixed: Folder syncs no longer upload photos from Android's trash (issue #56).
 - Fixed: A crash when a connection with "Asynchronous transport" broke.
 - Fixed: "Scan" for servers could make the app stop responding on slow devices.
+- Fixed: A two-way sync could overwrite a newer version from another device.

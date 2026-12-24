@@ -192,6 +192,14 @@ public class FolderSyncWorker extends Worker {
   private boolean remoteIsSource;
 
   /**
+   * True while a two-way sync runs. A file that changed only on the server since the last sync is
+   * then downloaded, not overwritten by the local copy. The local copy may carry a later time than
+   * the newer server version: SAF cannot set the time of a download, so it carries the time of the
+   * download, which can be later than another device's change that reached the server afterwards.
+   */
+  private boolean twoWay;
+
+  /**
    * Local root of the folder pair currently being synced. Disk space checks look at the storage
    * volume behind this URI (an SD card, for example) rather than at the primary external storage.
    */
@@ -551,8 +559,13 @@ public class FolderSyncWorker extends Worker {
               }
               break;
             case BIDIRECTIONAL:
-              syncLocalToRemote(share, localFolder, remotePath, rootUri, "");
-              syncRemoteToLocal(share, localFolder, remotePath, rootUri, "");
+              twoWay = true;
+              try {
+                syncLocalToRemote(share, localFolder, remotePath, rootUri, "");
+                syncRemoteToLocal(share, localFolder, remotePath, rootUri, "");
+              } finally {
+                twoWay = false;
+              }
               break;
           }
         }
@@ -662,6 +675,13 @@ public class FolderSyncWorker extends Worker {
                   newRemoteSize,
                   localModified,
                   false);
+            } else if (twoWay
+                && SyncStateComparator.remoteChangedWhileLocalMatches(
+                    storedState, localSize, localModified, remoteSize, remoteModified)) {
+              // Only the server copy changed since the last sync: the download phase fetches it,
+              // even if the local copy carries a later time (see twoWay)
+              LogUtils.d(TAG, "Skipping upload (changed on the server only): " + name);
+              recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "changed on the server only");
             } else if (syncComparator.isSame(
                 localSize, localModified, remoteSize, remoteModified)) {
               LogUtils.d(TAG, "Skipping upload (same): " + name);
@@ -849,11 +869,12 @@ public class FolderSyncWorker extends Worker {
                 LogUtils.d(TAG, "Skipping download (unchanged per stored metadata): " + name);
                 recorder.log(
                     SyncActionLog.Action.SKIPPED, fileRelPath, "unchanged (stored metadata)");
-              } else if (remoteIsSource
+              } else if ((remoteIsSource || twoWay)
                   && SyncStateComparator.remoteChangedWhileLocalMatches(
                       storedState, localSize, localModified, remoteSize, remoteModified)) {
-                // One-way sync: the server version changed and the local copy did not, so the
-                // server wins even with an older timestamp (restored or copied file)
+                // The server version changed and the local copy did not, so the server wins even
+                // with an older timestamp: a restored or copied file, or in a two-way sync a change
+                // from another device that is older than this device's download (see twoWay)
                 downloadFileOrDiscard(share, remoteFilePath, localFile, rootUri, fileRelPath);
                 recorder.log(SyncActionLog.Action.DOWNLOADED, fileRelPath);
                 syncStateStore.saveRemoteState(

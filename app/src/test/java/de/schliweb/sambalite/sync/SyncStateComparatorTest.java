@@ -178,4 +178,23 @@ public class SyncStateComparatorTest {
         SyncStateComparator.remoteChangedWhileLocalMatches(
             null, 1024, INITIAL_MODIFIED, 2048, INITIAL_MODIFIED));
   }
+
+  @Test
+  public void anotherDevicesOlderChangeCountsAsAServerChange() {
+    // Two-way sync on device B, which downloaded the old version at 10:10 (SAF gave it that time).
+    // Device A changed the file at 10:05 and uploaded it afterwards with that time.
+    long downloadedAt = INITIAL_MODIFIED + 600_000L;
+    long changedOnA = INITIAL_MODIFIED + 300_000L;
+    state.localLastModified = downloadedAt;
+
+    // The timestamps alone call B's copy newer, which overwrote A's change
+    assertTrue(new SyncComparator().isLocalNewer(downloadedAt, changedOnA));
+    // Against the last sync only the server changed, so the server wins
+    assertTrue(
+        SyncStateComparator.remoteChangedWhileLocalMatches(
+            state, 1024, downloadedAt, 1100, changedOnA));
+    assertFalse(
+        SyncStateComparator.localChangedWhileRemoteMatches(
+            state, 1024, downloadedAt, 1100, changedOnA));
+  }
 }
