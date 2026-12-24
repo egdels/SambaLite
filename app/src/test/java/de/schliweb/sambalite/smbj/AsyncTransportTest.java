@@ -98,12 +98,19 @@ public class AsyncTransportTest {
         soTimeout, new PacketHandlers<>(serializer, receiver, factory), group);
   }
 
-  private void awaitReported() throws InterruptedException {
+  private static void await(java.util.function.BooleanSupplier condition)
+      throws InterruptedException {
     long until = System.currentTimeMillis() + 10_000;
-    while (reported.isEmpty() && System.currentTimeMillis() < until) {
+    while (!condition.getAsBoolean() && System.currentTimeMillis() < until) {
       Thread.sleep(20);
     }
-    Thread.sleep(300); // a retry, if any, runs right after the report
+    Thread.sleep(300); // a write that is tried again runs right after
+  }
+
+  private static Object field(Object transport, String name) throws Exception {
+    Field f = AsyncDirectTcpTransport.class.getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(transport);
   }
 
   @Test
@@ -113,17 +120,18 @@ public class AsyncTransportTest {
     Socket peer = server.accept();
     transport.write(new SMB2Packet()); // stays pending: the peer reads nothing
 
-    // disconnect() marks the transport disconnected before it closes the channel; meanwhile the
-    // pending write fails for another reason, here the peer resetting the connection
-    Field connected = AsyncDirectTcpTransport.class.getDeclaredField("connected");
-    connected.setAccessible(true);
-    ((AtomicBoolean) connected.get(transport)).set(false);
+    // disconnect() marks the transport disconnected before it closes the channel. Meanwhile,
+    // depending on timing, the next part of the write starts, or the write fails because the peer
+    // resets the connection: either way nothing may be thrown, and nothing is written again.
+    ((AtomicBoolean) field(transport, "connected")).set(false);
     peer.setSoLinger(true, 0);
     peer.close();
+    java.util.Queue<?> queue = (java.util.Queue<?>) field(transport, "writeQueue");
 
-    awaitReported();
+    await(queue::isEmpty);
     assertEquals("nothing thrown on the channel group's threads", List.of(), uncaught);
-    assertFalse(reported.isEmpty());
+    assertTrue(queue.isEmpty());
+    assertFalse(((AtomicBoolean) field(transport, "writingNow")).get());
     transport.disconnect();
   }
 
@@ -134,7 +142,7 @@ public class AsyncTransportTest {
     Socket peer = server.accept();
     transport.write(new SMB2Packet());
 
-    awaitReported();
+    await(() -> !reported.isEmpty());
     assertEquals("nothing thrown on the channel group's threads", List.of(), uncaught);
     assertFalse("a connection with a failed write is not connected", transport.isConnected());
     try {
