@@ -116,6 +116,8 @@ public class MainActivity extends AppCompatActivity
   // Felder (optional, um Erstversuch zu tracken – vermeidet aggressives "ab in die Settings")
   private static final String PREFS = "perm_prefs";
   private static final String KEY_ASKED_NOTIF_ONCE = "asked_notif_once";
+  // The user chose "Do not show again" in a notification dialog (#58): the start asks no more
+  private static final String KEY_NOTIF_DO_NOT_ASK = "notif_do_not_ask";
 
   /** Local folder chosen in the open "Edit Sync" dialog, and the view that shows it. */
   @Nullable private android.net.Uri editSyncFolderUri;
@@ -194,7 +196,8 @@ public class MainActivity extends AppCompatActivity
    * or closed (right away if there is none): the questions of the start come one after the other.
    */
   private void maybeRequestNotificationPermission(@NonNull Runnable then) {
-    if (Build.VERSION.SDK_INT < 33) {
+    if (Build.VERSION.SDK_INT < 33
+        || getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_NOTIF_DO_NOT_ASK, false)) {
       then.run();
       return;
     }
@@ -247,6 +250,12 @@ public class MainActivity extends AppCompatActivity
               requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
             })
         .setNegativeButton(android.R.string.cancel, (d, w) -> then.run())
+        .setNeutralButton(
+            R.string.do_not_show_again,
+            (d, w) -> {
+              doNotAskForNotificationsAgain();
+              then.run();
+            })
         .setOnCancelListener(d -> then.run())
         .show();
   }
@@ -257,8 +266,13 @@ public class MainActivity extends AppCompatActivity
         .setMessage(R.string.permission_explain_notifications)
         .setPositiveButton(R.string.open_settings, (d, w) -> openAppNotificationSettings())
         .setNegativeButton(android.R.string.cancel, null)
+        .setNeutralButton(R.string.do_not_show_again, (d, w) -> doNotAskForNotificationsAgain())
         .setOnDismissListener(d -> then.run())
         .show();
+  }
+
+  private void doNotAskForNotificationsAgain() {
+    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_NOTIF_DO_NOT_ASK, true).apply();
   }
 
   private void openAppNotificationSettings() {
