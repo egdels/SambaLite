@@ -452,21 +452,8 @@
 
     <!-- File open feature -->
     <string name="open_file">Open</string>
-    <string name="open_stream">Open stream</string>
     <string name="no_app_to_open_file">No app found to open this file</string>
-    <string name="no_app_to_stream_file">No app found to play this stream</string>
     <string name="opening_file">Opening %s…</string>
-    <string name="preparing_stream">Preparing stream: %1$s…</string>
-    <string name="open_stream_with">Play video with</string>
-
-    <!-- Video streaming -->
-    <string name="stream_channel_name">Video streaming</string>
-    <string name="stream_channel_description">Shows when a video is being streamed</string>
-    <string name="streaming_notification_title">Streaming %1$s</string>
-    <string name="streaming_notification_text">Tap to return to SambaLite</string>
-    <string name="stream_stop">Stop</string>
-    <string name="stream_service_start_failed">Could not start the streaming service</string>
-    <string name="stream_service_ended">The streaming service was stopped</string>
 
     <!-- Security / Biometric authentication -->
     <string name="security_settings_title">@string/security_options</string>
