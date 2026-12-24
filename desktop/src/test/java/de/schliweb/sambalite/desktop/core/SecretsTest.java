@@ -36,7 +36,14 @@ public class SecretsTest {
     public void passwordsAreKeptChangedAndRemoved() throws Exception {
         assumeTrue("only with -Psecrets or on a build computer",
                 System.getProperty("secrets") != null || System.getenv("CI") != null);
-        Secrets s = system();
+        Secrets s;
+        try {
+            s = system();
+        } catch (IllegalArgumentException e) {
+            // A Linux without libsecret: the app keeps passwords in memory there (Secrets.forSystem)
+            assumeTrue("no libsecret here: " + e.getMessage(), !isLinux());
+            throw e;
+        }
         String id = "test-" + UUID.randomUUID();
         String other = "test-" + UUID.randomUUID();
         try {
@@ -87,5 +94,10 @@ public class SecretsTest {
         assertTrue(!guarded.lasting()); // and the app says so
         guarded.remove("a");
         assertNull(guarded.get("a"));
+    }
+
+    private static boolean isLinux() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        return !os.contains("mac") && !os.contains("win");
     }
 }

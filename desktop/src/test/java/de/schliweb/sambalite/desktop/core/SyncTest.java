@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.text.Normalizer;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -235,13 +236,19 @@ public class SyncTest {
     public void namesTheShareCannotTakeAndTheSystemsOwnFilesAreLeftOut() throws IOException {
         write(here.resolve(".DS_Store"), "mac", then);
         write(here.resolve("._foto.jpg"), "mac", then);
-        write(here.resolve("Was?.txt"), "?", then);
+        // Windows itself takes no such name, so there the case cannot come up
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        if (!windows) {
+            write(here.resolve("Was?.txt"), "?", then);
+        }
         write(here.resolve("gut.txt"), "gut", then);
         Sync.Run r = run(sync(Sync.Direction.UP, false, true));
         assertEquals(1, r.uploaded());
-        assertEquals(1, r.failed());
-        assertEquals(Sync.Action.BAD_NAME, r.lines().stream().filter(l -> l.action() != Sync.Action.UPLOADED)
-                .findFirst().orElseThrow().action());
+        assertEquals(windows ? 0 : 1, r.failed());
+        if (!windows) {
+            assertEquals(Sync.Action.BAD_NAME, r.lines().stream().filter(l -> l.action() != Sync.Action.UPLOADED)
+                    .findFirst().orElseThrow().action());
+        }
         assertEquals(1, count(there("")));
     }
 
