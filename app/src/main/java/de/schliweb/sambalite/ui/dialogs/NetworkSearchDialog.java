@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The dialog that searches the local network for SMB servers. It runs two searches side by side and
@@ -43,6 +44,13 @@ import java.util.concurrent.TimeUnit;
 public class NetworkSearchDialog {
 
   private static final String TAG = "NetworkSearchDialog";
+
+  /**
+   * The progress of the port scan is shown at most this often. The scan reports every one of 254
+   * hosts from 20 threads, and each change of the progress texts lays out the whole dialog again;
+   * on slow devices that kept the main thread busy until Android reported an ANR.
+   */
+  private static final long PROGRESS_INTERVAL_MS = 100;
 
   /** How long the check whether this device resolves an mDNS host name may take. */
   private static final long HOST_NAME_CHECK_TIMEOUT_MS = 2_000;
@@ -266,19 +274,43 @@ public class NetworkSearchDialog {
 
   /** Port scan events arrive on worker threads. */
   private class ScanListener implements NetworkScanner.ScanProgressListener {
+    // The latest progress of the scan, written by its threads
+    private int latestScanned;
+    private int latestTotal;
+    private String latestHost;
+    private final AtomicBoolean progressShowing = new AtomicBoolean();
+
     @Override
     public void onProgressUpdate(int scannedHosts, int totalHosts, String currentHost) {
-      activity.runOnUiThread(
-          () -> {
-            if (closed) return;
-            progressIndicator.setProgress((int) ((scannedHosts / (float) totalHosts) * 100));
-            progressText.setText(
-                activity
-                    .getResources()
-                    .getQuantityString(
-                        R.plurals.hosts_scanned, scannedHosts, scannedHosts, totalHosts));
-            statusText.setText(activity.getString(R.string.currently_scanning, currentHost));
-          });
+      // Only the latest progress counts: it is kept here and shown at most every
+      // PROGRESS_INTERVAL_MS, by one task on the main thread at a time
+      synchronized (this) {
+        latestScanned = scannedHosts;
+        latestTotal = totalHosts;
+        latestHost = currentHost;
+      }
+      if (progressShowing.compareAndSet(false, true)) {
+        progressIndicator.postDelayed(this::showProgress, PROGRESS_INTERVAL_MS);
+      }
+    }
+
+    private void showProgress() {
+      int scannedHosts;
+      int totalHosts;
+      String currentHost;
+      synchronized (this) {
+        scannedHosts = latestScanned;
+        totalHosts = latestTotal;
+        currentHost = latestHost;
+      }
+      progressShowing.set(false);
+      if (closed || !scanRunning || totalHosts <= 0) return;
+      progressIndicator.setProgress((int) ((scannedHosts / (float) totalHosts) * 100));
+      progressText.setText(
+          activity
+              .getResources()
+              .getQuantityString(R.plurals.hosts_scanned, scannedHosts, scannedHosts, totalHosts));
+      statusText.setText(activity.getString(R.string.currently_scanning, currentHost));
     }
 
     @Override
