@@ -1,0 +1,79 @@
+name: Desktop App
+
+# Builds and tests the JavaFX app in desktop/ on Linux, macOS and Windows:
+# the unit tests and the trials that walk through the app's window. The
+# desktop app is built against ../smbj-patch, so changes there run it too.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/**'
+      - 'smbj-patch/**'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'desktop/**'
+      - 'smbj-patch/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      # The trials open the app's window; Linux runners have no display
+      - name: Install a virtual display
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: Build and test
+        run: |
+          chmod +x gradlew
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a ./gradlew build --no-daemon
+          else
+            ./gradlew build --no-daemon
+          fi
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-test-reports-${{ matrix.os }}
+          path: |
+            desktop/build/reports/
+            desktop/build/test-results/
+          retention-days: 14
