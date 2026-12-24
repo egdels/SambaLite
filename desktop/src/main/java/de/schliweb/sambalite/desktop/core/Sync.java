@@ -92,7 +92,7 @@ public record Sync(String id, String connection, String local, String remote, Di
     }
 
     public enum Action {
-        UPLOADED, DOWNLOADED, FOLDER, TRASHED, DELETED, FAILED, BAD_NAME, HELD
+        UPLOADED, DOWNLOADED, FOLDER, TRASHED, DELETED, FAILED, BAD_NAME, HELD, TWINS
     }
 
     /**

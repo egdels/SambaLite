@@ -279,6 +279,7 @@ final class SyncWindow {
                 case TRASHED -> text("sync.line.trashed", l.path());
                 case DELETED -> text("sync.line.deleted", l.path());
                 case BAD_NAME -> text("sync.line.badName", l.path(), l.detail());
+                case TWINS -> text("sync.line.twins", l.path(), l.detail());
                 case HELD -> text("sync.line.held." + String.valueOf(l.detail()).split(" ")[0],
                         String.valueOf(l.detail()).contains(" ") ? l.detail().split(" ", 2)[1] : "");
                 case FAILED -> text("sync.line.failed", l.path(), failure(l.detail()));

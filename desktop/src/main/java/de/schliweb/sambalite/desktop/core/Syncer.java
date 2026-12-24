@@ -73,6 +73,10 @@ public final class Syncer {
     private final String remoteRoot;
     private final List<Sync.Line> lines = new ArrayList<>();
     private int uploaded;
+    /** Folders and files here that are links, by path: a mirror deletes nothing at or under them. */
+    private final Set<String> linked = new HashSet<>();
+    /** Groups of names on the share that are one file here, by their key: reported once. */
+    private final Set<String> twinsTold = new HashSet<>();
     private int downloaded;
     private int removed;
     private int failed;
@@ -153,10 +157,14 @@ public final class Syncer {
             return;
         }
         Map<String, Remote.Entry> remotes;
+        Map<String, List<String>> twins;
         try {
-            remotes = byName(remote.list(rdir));
+            List<Remote.Entry> listed = remote.list(rdir);
+            remotes = byName(listed);
+            twins = twins(listed);
         } catch (NoSuchFileException e) {
             remotes = Map.of();
+            twins = Map.of();
         } catch (IOException e) {
             folderFailed(rel, e);
             return;
@@ -168,6 +176,10 @@ public final class Syncer {
                 continue;
             }
             String r = join(rel, name);
+            if (twins.containsKey(key(name))) {
+                twins(rel, twins.get(key(name)));
+                continue;
+            }
             Character bad = forbidden(name);
             if (bad != null) {
                 failed++;
@@ -253,6 +265,7 @@ public final class Syncer {
             return;
         }
         remotes.sort(Comparator.comparing(Remote.Entry::name));
+        Map<String, List<String>> twins = twins(remotes);
         Map<String, Path> locals = new HashMap<>();
         Map<String, Path> lower = new HashMap<>();
         try (Stream<Path> s = Files.list(dir)) {
@@ -272,6 +285,10 @@ public final class Syncer {
                 continue;
             }
             String r = join(rel, name);
+            if (twins.containsKey(key(name))) {
+                twins(rel, twins.get(key(name)));
+                continue;
+            }
             Path here = locals.get(name);
             if (here == null) {
                 here = lower.get(name.toLowerCase(Locale.ROOT));
@@ -375,9 +392,20 @@ public final class Syncer {
             hold("empty", null);
             return false;
         }
+        // A name the source has in another case only (renamed so, or recorded from the other side)
+        // is the same file on a share or a folder that does not tell cases apart: not gone
+        Set<String> sourceKeys = new HashSet<>();
+        for (String k : source) {
+            sourceKeys.add(key(k));
+        }
         List<String> gone = new ArrayList<>();
         for (String k : known) {
-            if (!source.contains(k)) {
+            if (source.contains(k) || underLink(k)) {
+                continue;
+            }
+            if (sourceKeys.contains(key(k))) {
+                state.remove(k);
+            } else {
                 gone.add(k);
             }
         }
@@ -443,6 +471,17 @@ public final class Syncer {
      * (NFC), the folder may have them decomposed, as names from macOS often are.
      */
     private Path findHere(String rel) throws IOException {
+        Path found = findHereFollowing(rel);
+        // A folder on the way that is a link leads out of the sync's folder: nothing there is ours
+        for (Path p = found; p != null && !p.equals(localRoot); p = p.getParent()) {
+            if (Files.isSymbolicLink(p)) {
+                return null;
+            }
+        }
+        return found;
+    }
+
+    private Path findHereFollowing(String rel) throws IOException {
         Path exact = Paths.local(localRoot, rel);
         if (Files.exists(exact, LinkOption.NOFOLLOW_LINKS)) {
             return exact;
@@ -566,7 +605,11 @@ public final class Syncer {
         boolean whole = true;
         for (Path p : all) {
             String name = nfc(p.getFileName().toString());
-            if (skipped(name, rel) || Files.isSymbolicLink(p)) {
+            if (skipped(name, rel)) {
+                continue;
+            }
+            if (Files.isSymbolicLink(p)) {
+                linked.add(join(rel, name));
                 continue;
             }
             String r = join(rel, name);
@@ -676,6 +719,39 @@ public final class Syncer {
     private static Remote.Entry lookup(Map<String, Remote.Entry> m, String name) {
         Remote.Entry e = m.get(name);
         return e != null ? e : m.get("\0" + name.toLowerCase(Locale.ROOT));
+    }
+
+    /** A name as the file systems that do not tell cases apart see it. */
+    static String key(String name) {
+        return nfc(name).toLowerCase(Locale.ROOT);
+    }
+
+    /** Names of a folder of the share that are one file here, by their key. */
+    static Map<String, List<String>> twins(List<Remote.Entry> entries) {
+        Map<String, List<String>> all = new HashMap<>();
+        for (Remote.Entry e : entries) {
+            all.computeIfAbsent(key(e.name()), k -> new ArrayList<>()).add(nfc(e.name()));
+        }
+        all.values().removeIf(names -> names.size() < 2);
+        return all;
+    }
+
+    /** Leaves out names of the share that are one file here: syncing them would put one over the other. */
+    private void twins(String rel, List<String> names) {
+        if (twinsTold.add(key(join(rel, names.get(0))))) {
+            failed++;
+            List<String> sorted = names.stream().sorted().toList();
+            line(Sync.Action.TWINS, join(rel, sorted.get(0)), String.join(", ", sorted.subList(1, sorted.size())));
+        }
+    }
+
+    private boolean underLink(String rel) {
+        for (String l : linked) {
+            if (rel.equals(l) || rel.startsWith(l + "/")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String join(String rel, String name) {
