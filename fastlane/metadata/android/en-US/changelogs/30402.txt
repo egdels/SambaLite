@@ -1,0 +1,1 @@
+- A sync whose server could not be reached no longer holds back the other scheduled syncs for hours. It now waits on its own and is tried again after 15 minutes, then 30, 60 and so on, but never later than its own interval.

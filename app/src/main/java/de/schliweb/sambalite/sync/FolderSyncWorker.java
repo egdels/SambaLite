@@ -317,6 +317,7 @@ public class FolderSyncWorker extends Worker {
       connectionMap.put(conn.getId(), conn);
     }
 
+    SyncRetryDelay retryDelay = new SyncRetryDelay(getApplicationContext());
     boolean anyFailure = false;
     String missingLocalFolder = null;
     String missingConnection = null;
@@ -352,6 +353,20 @@ public class FolderSyncWorker extends Worker {
                   + config.getId()
                   + " (next sync in "
                   + ((intervalMs - elapsed) / 60000)
+                  + " min)");
+          continue;
+        }
+        // A sync that failed waits on its own, so that it does not hold back the others
+        long retryAt = retryDelay.retryAt(config.getId(), intervalMs);
+        if (System.currentTimeMillis() < retryAt) {
+          LogUtils.d(
+              TAG,
+              "Skipping config "
+                  + config.getId()
+                  + " after "
+                  + retryDelay.failures(config.getId())
+                  + " failures (next try in "
+                  + ((retryAt - System.currentTimeMillis()) / 60000)
                   + " min)");
           continue;
         }
@@ -413,6 +428,7 @@ public class FolderSyncWorker extends Worker {
             config,
             recorder.finish(
                 SyncRunResult.Status.ABORTED_LOW_SPACE, detail, SyncErrorCategory.LOCAL_SPACE));
+        retryDelay.failed(config.getId(), System.currentTimeMillis());
         anyFailure = true;
         continue;
       }
@@ -452,6 +468,7 @@ public class FolderSyncWorker extends Worker {
           long now = System.currentTimeMillis();
           long syncedAt = catchUpSlot > 0 && config.isWifiOnly() ? Math.min(catchUpSlot, now) : now;
           syncRepository.updateLastSyncTimestamp(config.getId(), syncedAt);
+          retryDelay.succeeded(config.getId());
           LogUtils.i(TAG, "Sync completed for config: " + config.getId());
         }
       } catch (InsufficientDiskSpaceException e) {
@@ -459,6 +476,7 @@ public class FolderSyncWorker extends Worker {
         status = SyncRunResult.Status.ABORTED_LOW_SPACE;
         reason = logLowSpaceAbort(config, "sync stopped: " + e.getMessage());
         failureCategory = SyncErrorCategory.LOCAL_SPACE;
+        retryDelay.failed(config.getId(), System.currentTimeMillis());
         anyFailure = true;
       } catch (LocalFolderMissingException e) {
         // Permanent: deleted folder or revoked access. Retrying would only repeat the error.
@@ -475,6 +493,9 @@ public class FolderSyncWorker extends Worker {
         status = isStopped() ? SyncRunResult.Status.STOPPED : SyncRunResult.Status.FAILED;
         reason = SyncErrorCategory.describe(e);
         failureCategory = SyncErrorCategory.classify(e);
+        if (status == SyncRunResult.Status.FAILED) {
+          retryDelay.failed(config.getId(), System.currentTimeMillis());
+        }
         anyFailure = true;
       } finally {
         diskCheckTarget = null;
@@ -509,10 +530,12 @@ public class FolderSyncWorker extends Worker {
       return Result.success();
     }
 
-    if (anyFailure && isCatchUp) {
-      // The periodic run retries failed syncs; a catch-up that retried too would come back on
-      // every unmetered network for as long as another sync fails.
-      LogUtils.w(TAG, "Some syncs of the WiFi catch-up failed; the periodic run retries them");
+    if (anyFailure && !isManualSync) {
+      // Each failed sync waits on its own (SyncRetryDelay) and the next periodic run tries it
+      // again. A retry of the whole run would make WorkManager wait longer each time, up to five
+      // hours, and hold back every other sync with it; a WiFi catch-up that retried would come
+      // back on every unmetered network.
+      LogUtils.w(TAG, "Some syncs failed; each is tried again after its own wait");
       return Result.success();
     }
     if (anyFailure) {
