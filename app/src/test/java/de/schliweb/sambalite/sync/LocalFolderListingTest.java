@@ -31,6 +31,7 @@ import androidx.documentfile.provider.DocumentFile;
 import androidx.test.core.app.ApplicationProvider;
 import java.io.IOException;
 import java.util.List;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -103,6 +104,12 @@ public class LocalFolderListingTest {
               Document.COLUMN_LAST_MODIFIED
             });
     ShadowContentResolver.registerProviderInternal(AUTHORITY, provider);
+  }
+
+  @After
+  public void tearDown() {
+    // Tests that never query the provider leave the cursor open; close it so CloseGuard stays quiet.
+    provider.rows.close();
   }
 
   private static DocumentFile child(String documentId) {
