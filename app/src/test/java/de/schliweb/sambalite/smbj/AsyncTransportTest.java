@@ -1,0 +1,149 @@
+package de.schliweb.sambalite.smbj;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import com.hierynomus.mssmb2.SMB2Packet;
+import com.hierynomus.mssmb2.SMB2PacketData;
+import com.hierynomus.protocol.transport.PacketFactory;
+import com.hierynomus.protocol.transport.PacketHandlers;
+import com.hierynomus.protocol.transport.PacketReceiver;
+import com.hierynomus.protocol.transport.PacketSerializer;
+import com.hierynomus.protocol.transport.TransportException;
+import com.hierynomus.smb.SMBBuffer;
+import com.hierynomus.smbj.transport.tcp.async.AsyncDirectTcpTransport;
+import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.channels.AsynchronousChannelGroup;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+/**
+ * SMBJ's asynchronous transport, patched in smbj-patch: a write that fails must not be tried again
+ * on the threads of the channel group, where an exception ends the app (Play Console, 3.4.0:
+ * IllegalStateException "Transport is not connected" from startAsyncWrite).
+ */
+public class AsyncTransportTest {
+
+  /** More than the socket buffers of both sides take, so the write stays pending. */
+  private static final int PACKET = 32 * 1024 * 1024;
+
+  private final List<Throwable> uncaught = new CopyOnWriteArrayList<>();
+  private final List<Throwable> reported = new CopyOnWriteArrayList<>();
+  private ExecutorService pool;
+  private AsynchronousChannelGroup group;
+  private ServerSocket server;
+
+  @Before
+  public void setUp() throws Exception {
+    pool =
+        Executors.newFixedThreadPool(
+            2,
+            r -> {
+              Thread t = new Thread(r, "async-transport-test");
+              t.setDaemon(true);
+              t.setUncaughtExceptionHandler((th, e) -> uncaught.add(e));
+              return t;
+            });
+    group = AsynchronousChannelGroup.withThreadPool(pool);
+    server = new ServerSocket();
+    server.setReceiveBufferSize(4096);
+    server.bind(new InetSocketAddress("127.0.0.1", 0));
+  }
+
+  @After
+  public void tearDown() throws Exception {
+    server.close();
+    group.shutdownNow();
+    group.awaitTermination(5, TimeUnit.SECONDS);
+  }
+
+  private AsyncDirectTcpTransport<SMB2PacketData, SMB2Packet> transport(int soTimeout)
+      throws Exception {
+    PacketSerializer<SMB2Packet, SMBBuffer> serializer = p -> new SMBBuffer(new byte[PACKET]);
+    PacketReceiver<SMB2PacketData> receiver =
+        new PacketReceiver<>() {
+          @Override
+          public void handle(SMB2PacketData packet) {}
+
+          @Override
+          public void handleError(Throwable t) {
+            reported.add(t);
+          }
+        };
+    PacketFactory<SMB2PacketData> factory =
+        new PacketFactory<>() {
+          @Override
+          public SMB2PacketData read(byte[] data) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public boolean canHandle(byte[] data) {
+            return false;
+          }
+        };
+    return new AsyncDirectTcpTransport<>(
+        soTimeout, new PacketHandlers<>(serializer, receiver, factory), group);
+  }
+
+  private void awaitReported() throws InterruptedException {
+    long until = System.currentTimeMillis() + 10_000;
+    while (reported.isEmpty() && System.currentTimeMillis() < until) {
+      Thread.sleep(20);
+    }
+    Thread.sleep(300); // a retry, if any, runs right after the report
+  }
+
+  @Test
+  public void aWriteThatFailsWhileTheTransportIsBeingClosedEndsNothing() throws Exception {
+    AsyncDirectTcpTransport<SMB2PacketData, SMB2Packet> transport = transport(0);
+    transport.connect((InetSocketAddress) server.getLocalSocketAddress());
+    Socket peer = server.accept();
+    transport.write(new SMB2Packet()); // stays pending: the peer reads nothing
+
+    // disconnect() marks the transport disconnected before it closes the channel; meanwhile the
+    // pending write fails for another reason, here the peer resetting the connection
+    Field connected = AsyncDirectTcpTransport.class.getDeclaredField("connected");
+    connected.setAccessible(true);
+    ((AtomicBoolean) connected.get(transport)).set(false);
+    peer.setSoLinger(true, 0);
+    peer.close();
+
+    awaitReported();
+    assertEquals("nothing thrown on the channel group's threads", List.of(), uncaught);
+    assertFalse(reported.isEmpty());
+    transport.disconnect();
+  }
+
+  @Test
+  public void aWriteThatTimesOutIsNotTriedAgain() throws Exception {
+    AsyncDirectTcpTransport<SMB2PacketData, SMB2Packet> transport = transport(500);
+    transport.connect((InetSocketAddress) server.getLocalSocketAddress());
+    Socket peer = server.accept();
+    transport.write(new SMB2Packet());
+
+    awaitReported();
+    assertEquals("nothing thrown on the channel group's threads", List.of(), uncaught);
+    assertFalse("a connection with a failed write is not connected", transport.isConnected());
+    try {
+      transport.write(new SMB2Packet());
+      fail("a write on a transport that is not connected");
+    } catch (TransportException expected) {
+      assertTrue(expected.getMessage(), expected.getMessage().contains("not connected"));
+    }
+    peer.close();
+    transport.disconnect();
+  }
+}

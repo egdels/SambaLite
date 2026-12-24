@@ -1,2 +1,3 @@
 - Fixed: Uploaded photos and videos keep their location. SambaLite asks once for Android's permission to read it (issue #55).
 - Fixed: Folder syncs no longer upload photos from Android's trash (issue #56).
+- Fixed: A crash when a connection with "Asynchronous transport" broke.
