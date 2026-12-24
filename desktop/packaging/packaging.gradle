@@ -123,6 +123,9 @@ def runtime = tasks.register('runtime') {
     inputs.files(jmods)
     def own = [rootProject.file('../LICENSE'), rootProject.file('THIRD-PARTY-NOTICES.md')]
     inputs.files(own)
+    // License texts the jars do not carry: OpenJFX (from openjdk/jfx25u at 25.0.5+1) and MBassador
+    def legal = file('packaging/legal')
+    inputs.dir(legal)
     def pdfiumFolder = project.ext.pdfium.folder
     inputs.files(project.ext.pdfium.task)
     def out = work.map { it.dir('runtime') }
@@ -152,6 +155,15 @@ def runtime = tasks.register('runtime') {
         files.system.copy {
             it.from(pdfiumFolder) { one -> one.include('LICENSE', 'licenses/**', 'VERSION') }
             it.into(out.get().dir('legal/pdfium'))
+        }
+        files.system.copy {
+            it.from(legal)
+            it.into(out.get().dir('legal'))
+        }
+        // --include-locales leaves out the legal folder of jdk.localedata (Unicode CLDR and more)
+        files.system.copy {
+            it.from("${jdk.get()}/legal/jdk.localedata")
+            it.into(out.get().dir('legal/jdk.localedata'))
         }
     }
 }
