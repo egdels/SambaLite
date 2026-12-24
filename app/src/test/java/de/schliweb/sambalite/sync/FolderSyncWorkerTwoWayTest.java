@@ -1,12 +1,16 @@
 package de.schliweb.sambalite.sync;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -35,6 +39,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowNetworkCapabilities;
 import org.robolectric.shadows.ShadowStatFs;
 
 /**
@@ -108,6 +113,62 @@ public class FolderSyncWorkerTwoWayTest {
     assertEquals("change from device A", read(local));
   }
 
+  @Test
+  public void aLocalChangeWithAnOlderTimeIsUploadedNotOverwritten() throws Exception {
+    long hourAgo = System.currentTimeMillis() / 1000 - 3600;
+    serverFile("old version", hourAgo);
+    saveConnection();
+    saveConfig();
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+    File local = new File(FileFolderProvider.dir, "notes.txt");
+    assertEquals("old version", read(local));
+
+    // Restored from a backup: changed here, but with a time older than the server copy
+    Files.write(local.toPath(), "restored local edit".getBytes(StandardCharsets.UTF_8));
+    assertTrue(local.setLastModified((hourAgo - 86_400) * 1000));
+
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+
+    assertEquals("restored local edit", read(local));
+    assertEquals("restored local edit", serverContent());
+  }
+
+  /**
+   * #54: a WiFi-only sync caught up when WiFi is back counts as synced when the periodic run skipped
+   * it, so that a daily sync is due again at the next day's run and not only the day after.
+   */
+  @Test
+  public void aCaughtUpSyncCountsFromTheSkippedRun() throws Exception {
+    serverFile("v1", System.currentTimeMillis() / 1000 - 3600);
+    saveConnection();
+    SyncConfig config = config();
+    config.setWifiOnly(true);
+    config.setIntervalMinutes(24 * 60);
+    new SyncRepository(context).saveSyncConfig(config);
+    useWifi();
+    long skippedAt = System.currentTimeMillis() - 10 * 3_600_000L;
+
+    ListenableWorker.Result result =
+        runWorker(
+            new Data.Builder()
+                .putBoolean(FolderSyncWorker.KEY_WIFI_CATCH_UP, true)
+                .putLong(FolderSyncWorker.KEY_CATCH_UP_SLOT, skippedAt)
+                .build());
+
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), result);
+    assertEquals("v1", read(new File(FileFolderProvider.dir, "notes.txt")));
+    assertEquals(
+        skippedAt, new SyncRepository(context).getAllSyncConfigs().get(0).getLastSyncTimestamp());
+  }
+
+  private void useWifi() {
+    ConnectivityManager cm =
+        (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+    NetworkCapabilities nc = ShadowNetworkCapabilities.newInstance();
+    shadowOf(nc).addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
+    shadowOf(cm).setNetworkCapabilities(cm.getActiveNetwork(), nc);
+  }
+
   private void serverFile(String content, long epochSeconds) throws Exception {
     samba.execInContainer(
         "sh",
@@ -141,6 +202,10 @@ public class FolderSyncWorkerTwoWayTest {
   }
 
   private void saveConfig() {
+    new SyncRepository(context).saveSyncConfig(config());
+  }
+
+  private SyncConfig config() {
     SyncConfig config = new SyncConfig();
     config.setId("config1");
     config.setConnectionId("conn1");
@@ -149,14 +214,18 @@ public class FolderSyncWorkerTwoWayTest {
     config.setLocalFolderUri(LOCAL_TREE.toString());
     config.setLocalFolderDisplayName("Local");
     config.setRemotePath("/docs");
-    new SyncRepository(context).saveSyncConfig(config);
+    return config;
   }
 
   private ListenableWorker.Result runWorker() throws Exception {
+    return runWorker(
+        new Data.Builder().putString(FolderSyncWorker.KEY_SYNC_CONFIG_ID, "config1").build());
+  }
+
+  private ListenableWorker.Result runWorker(Data input) throws Exception {
     FolderSyncWorker worker =
         TestWorkerBuilder.from(context, FolderSyncWorker.class, Executors.newSingleThreadExecutor())
-            .setInputData(
-                new Data.Builder().putString(FolderSyncWorker.KEY_SYNC_CONFIG_ID, "config1").build())
+            .setInputData(input)
             .build();
     // Off the main thread, like WorkManager: Room refuses queries on the main thread
     return Executors.newSingleThreadExecutor().submit(worker::doWork).get();

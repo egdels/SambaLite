@@ -136,6 +136,13 @@ public class FolderSyncWorker extends Worker {
   /** Input key: this run catches up on syncs a periodic run skipped for lack of WiFi (#54). */
   public static final String KEY_WIFI_CATCH_UP = "wifi_catch_up";
 
+  /**
+   * Input key of a catch-up run: when the periodic run skipped the WiFi-only syncs. A sync it
+   * catches up counts as synced then, so that it stays due at its usual time: counted from the
+   * catch-up, a daily sync caught up in the evening would not be due at the next morning's run.
+   */
+  public static final String KEY_CATCH_UP_SLOT = "catch_up_slot";
+
   /** Progress keys: the config being synced, files done, files of the previous run, path. */
   public static final String KEY_PROGRESS_CONFIG_ID = "progress_config_id";
 
@@ -270,6 +277,8 @@ public class FolderSyncWorker extends Worker {
     // Check if a specific config ID was requested
     String specificConfigId = getInputData().getString(KEY_SYNC_CONFIG_ID);
     boolean isManualSync = specificConfigId != null;
+    boolean isCatchUp = !isManualSync && getInputData().getBoolean(KEY_WIFI_CATCH_UP, false);
+    long catchUpSlot = isCatchUp ? getInputData().getLong(KEY_CATCH_UP_SLOT, 0) : 0;
     boolean ignoreWifiOnly = isManualSync && getInputData().getBoolean(KEY_IGNORE_WIFI_ONLY, false);
     LogUtils.i(
         TAG,
@@ -440,7 +449,9 @@ public class FolderSyncWorker extends Worker {
           // time must not move forward.
           LogUtils.i(TAG, "Sync stopped for config: " + config.getId());
         } else {
-          syncRepository.updateLastSyncTimestamp(config.getId(), System.currentTimeMillis());
+          long now = System.currentTimeMillis();
+          long syncedAt = catchUpSlot > 0 && config.isWifiOnly() ? Math.min(catchUpSlot, now) : now;
+          syncRepository.updateLastSyncTimestamp(config.getId(), syncedAt);
           LogUtils.i(TAG, "Sync completed for config: " + config.getId());
         }
       } catch (InsufficientDiskSpaceException e) {
@@ -480,9 +491,12 @@ public class FolderSyncWorker extends Worker {
     // A periodic run skipped a WiFi-only sync: catch up as soon as WiFi is back rather than an
     // interval later. Not from a catch-up run itself, so that an unmetered network that is not
     // WiFi (Ethernet, say) cannot start one run after the other.
-    if (skippedWifiOnly && !isManualSync && !getInputData().getBoolean(KEY_WIFI_CATCH_UP, false)) {
+    // Not after a stop either: Stop cancels the catch-up, and the stopped run must not queue it
+    // again.
+    if (skippedWifiOnly && !isManualSync && !isCatchUp && !isStopped()) {
       try {
-        new SyncManager(getApplicationContext(), syncRepository).scheduleWifiCatchUp();
+        new SyncManager(getApplicationContext(), syncRepository)
+            .scheduleWifiCatchUp(System.currentTimeMillis());
       } catch (RuntimeException e) {
         LogUtils.w(TAG, "Could not schedule the WiFi catch-up: " + e.getMessage());
       }
@@ -495,6 +509,12 @@ public class FolderSyncWorker extends Worker {
       return Result.success();
     }
 
+    if (anyFailure && isCatchUp) {
+      // The periodic run retries failed syncs; a catch-up that retried too would come back on
+      // every unmetered network for as long as another sync fails.
+      LogUtils.w(TAG, "Some syncs of the WiFi catch-up failed; the periodic run retries them");
+      return Result.success();
+    }
     if (anyFailure) {
       LogUtils.w(TAG, "Some sync operations failed, requesting retry");
       return Result.retry();
@@ -677,7 +697,12 @@ public class FolderSyncWorker extends Worker {
               LogUtils.d(TAG, "Skipping upload (both sides match sync state): " + name);
               recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "same (DB state)");
             } else if (SyncStateComparator.localChangedWhileRemoteMatches(
-                storedState, localSize, localModified, remoteSize, remoteModified)) {
+                    storedState, localSize, localModified, remoteSize, remoteModified)
+                || (twoWay
+                    && SyncStateComparator.localChangedOnly(
+                        storedState, localSize, localModified, remoteSize, remoteModified))) {
+              // Changed here only: up. In a two-way sync whatever the times say, as the download
+              // phase would otherwise put the server copy over the change (see localChangedOnly)
               long newRemoteSize = uploadFile(share, localFile, remoteFilePath, localModified);
               recorder.log(SyncActionLog.Action.UPLOADED, fileRelPath);
               syncStateStore.saveRemoteState(
@@ -900,6 +925,12 @@ public class FolderSyncWorker extends Worker {
                     remoteSize,
                     remoteModified,
                     false);
+              } else if (twoWay
+                  && SyncStateComparator.localChangedOnly(
+                      storedState, localSize, localModified, remoteSize, remoteModified)) {
+                // Changed here only, and its upload failed: never put the server copy over it
+                LogUtils.d(TAG, "Skipping download (changed here only): " + name);
+                recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "changed here only");
               } else if (syncComparator.isSame(
                   localSize, localModified, remoteSize, remoteModified)) {
                 LogUtils.d(TAG, "Skipping download (same): " + name);

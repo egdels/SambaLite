@@ -448,8 +448,10 @@ public class SyncManager {
    * Catches up on the syncs a periodic run skipped for lack of WiFi (#54): one run as soon as an
    * unmetered network is there, instead of waiting a whole interval (a day, say) for the next
    * periodic run, which may find no WiFi again. It syncs only what is due, as a periodic run does.
+   *
+   * @param slot when the periodic run skipped the syncs; a caught-up sync counts as synced then
    */
-  public void scheduleWifiCatchUp() {
+  public void scheduleWifiCatchUp(long slot) {
     LogUtils.i(TAG, "Scheduling a sync for when WiFi is back");
     Constraints constraints =
         new Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build();
@@ -459,6 +461,7 @@ public class SyncManager {
             .setInputData(
                 new androidx.work.Data.Builder()
                     .putBoolean(FolderSyncWorker.KEY_WIFI_CATCH_UP, true)
+                    .putLong(FolderSyncWorker.KEY_CATCH_UP_SLOT, slot)
                     .build())
             .addTag(UNIQUE_WORK_NAME)
             .build();

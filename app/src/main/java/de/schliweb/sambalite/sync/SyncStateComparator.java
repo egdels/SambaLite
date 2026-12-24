@@ -60,6 +60,22 @@ final class SyncStateComparator {
   }
 
   /**
+   * The local copy changed since the last sync while the server file is unchanged, whatever the
+   * times say. For a two-way sync this means "upload": a file restored from a backup, or changed on
+   * a device whose clock is behind, can carry an older time than the server copy.
+   */
+  static boolean localChangedOnly(
+      @Nullable FileSyncState state,
+      long localSize,
+      long localLastModified,
+      long remoteSize,
+      long remoteLastModified) {
+    return hasLocalBaseline(state)
+        && !localMatches(state, localSize, localLastModified)
+        && remoteMatches(state, remoteSize, remoteLastModified);
+  }
+
+  /**
    * The server file changed since the last sync while the local copy is unchanged. For a one-way
    * Remote -> Local sync this means "download", whatever the timestamps say: a file restored from a
    * backup or copied with its original time can be older than the local copy, which carries the
