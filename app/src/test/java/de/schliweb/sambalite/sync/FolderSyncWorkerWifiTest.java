@@ -22,6 +22,7 @@ import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.data.repository.ConnectionRepositoryImpl;
 import java.util.List;
 import java.util.concurrent.Executors;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -188,6 +189,13 @@ public class FolderSyncWorkerWifiTest {
 
     assertTrue(
         workManager.getWorkInfosForUniqueWork(SyncManager.WIFI_CATCH_UP_WORK_NAME).get().isEmpty());
+  }
+
+  @After
+  public void tearDown() {
+    // Close the test WorkManager's in-memory database, otherwise CloseGuard reports a leak. A
+    // no-op in tests that did not open one.
+    WorkManagerTestInitHelper.closeWorkDatabase();
   }
 
   private static WorkManager initWorkManager() {
