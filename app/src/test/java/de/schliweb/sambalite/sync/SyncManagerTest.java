@@ -29,17 +29,22 @@ public class SyncManagerTest {
   public void setUp() {
     Context context = ApplicationProvider.getApplicationContext();
 
-    // Initialize WorkManager for testing
-    try {
-      Configuration config =
-          new Configuration.Builder().setMinimumLoggingLevel(android.util.Log.DEBUG).build();
-      WorkManager.initialize(context, config);
-    } catch (IllegalStateException e) {
-      // Already initialized
-    }
+    // A fresh test WorkManager for every test: one left behind by another test may already have
+    // its database closed.
+    Configuration config =
+        new Configuration.Builder()
+            .setMinimumLoggingLevel(android.util.Log.DEBUG)
+            .setExecutor(new androidx.work.testing.SynchronousExecutor())
+            .build();
+    androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context, config);
 
     syncRepository = new SyncRepository(context);
     syncManager = new SyncManager(context, syncRepository);
+  }
+
+  @org.junit.After
+  public void tearDown() {
+    androidx.work.testing.WorkManagerTestInitHelper.closeWorkDatabase();
   }
 
   @Test
