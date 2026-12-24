@@ -38,13 +38,4 @@ public class VideoStreamHelpersTest {
     assertEquals("video/mp4", EnhancedFileUtils.getVideoMimeType("movie.mp4"));
     assertEquals("video/*", EnhancedFileUtils.getVideoMimeType("movie.unknownvideo"));
   }
-
-  @Test
-  public void parentDirectory_normalizesPaths() {
-    assertEquals("Movies/Action", MediaStreamManager.parentDirectory("Movies/Action/clip.mp4"));
-    assertEquals("", MediaStreamManager.parentDirectory("clip.mp4"));
-    assertEquals("root", MediaStreamManager.parentDirectory("/root/clip.mp4"));
-    assertEquals("dir", MediaStreamManager.parentDirectory("dir\\clip.mp4"));
-    assertEquals("", MediaStreamManager.parentDirectory(null));
-  }
 }

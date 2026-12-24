@@ -10,11 +10,11 @@
 package de.schliweb.sambalite.stream;
 
 import android.content.Context;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import de.schliweb.sambalite.R;
 import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.data.model.SmbFileItem;
 import de.schliweb.sambalite.data.repository.SmbFileStream;
@@ -22,6 +22,8 @@ import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.ui.utils.TransferErrorText;
 import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
+import java.io.IOException;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -32,33 +34,34 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.inject.Singleton;
 
 /**
- * Owns the single active video stream: prepares the SMB stream, starts the loopback HTTP server,
- * keeps the foreground service alive and stops the stream after five idle minutes or on request.
+ * Owns the single active video stream: prepares the SMB stream, publishes it through {@link
+ * MediaStreamProvider} as a {@code content://} URI and stops the stream after five idle minutes or
+ * on request.
  */
 @Singleton
 public class MediaStreamManager {
 
   private static final String TAG = "MediaStreamManager";
 
-  /** How long a stream may go without any HTTP request/response activity before it stops. */
+  /** How long a stream may go without any client read before it stops. */
   public static final long IDLE_TIMEOUT_MS = 5 * 60 * 1000L;
 
   private static final long IDLE_CHECK_INTERVAL_MS = 30 * 1000L;
 
   /** Information passed to the caller once the stream is ready for the external player. */
   public static final class StreamInfo {
-    private final String url;
+    private final Uri uri;
     private final String mimeType;
     private final String fileName;
 
-    StreamInfo(String url, String mimeType, String fileName) {
-      this.url = url;
+    StreamInfo(@NonNull Uri uri, @NonNull String mimeType, @NonNull String fileName) {
+      this.uri = uri;
       this.mimeType = mimeType;
       this.fileName = fileName;
     }
 
-    public @NonNull String getUrl() {
-      return url;
+    public @NonNull Uri getUri() {
+      return uri;
     }
 
     public @NonNull String getMimeType() {
@@ -67,6 +70,40 @@ public class MediaStreamManager {
 
     public @NonNull String getFileName() {
       return fileName;
+    }
+  }
+
+  /**
+   * Read-only access to the active stream for the content provider's proxy file descriptor
+   * callback. Reads update the idle timer.
+   */
+  public static final class StreamAccess {
+    private final ActiveSession session;
+
+    StreamAccess(@NonNull ActiveSession session) {
+      this.session = session;
+    }
+
+    public @NonNull String getFileName() {
+      return session.fileName;
+    }
+
+    public @NonNull String getMimeType() {
+      return session.mimeType;
+    }
+
+    public long getSize() {
+      session.touch();
+      return session.stream.getSize();
+    }
+
+    public int read(long offset, @NonNull byte[] buffer, int length) throws IOException {
+      session.touch();
+      return session.stream.read(offset, buffer, length);
+    }
+
+    void touch() {
+      session.touch();
     }
   }
 
@@ -88,7 +125,6 @@ public class MediaStreamManager {
 
   private final Object lock = new Object();
   private long currentRequestId = 0;
-  private boolean preparing = false;
   private ActiveSession activeSession;
   private StartCallback pendingCallback;
 
@@ -97,16 +133,9 @@ public class MediaStreamManager {
     this.smbRepository = smbRepository;
   }
 
-  /** Whether a stream is being prepared or currently active; used by the foreground service. */
-  public boolean isActiveOrPreparing() {
-    synchronized (lock) {
-      return preparing || activeSession != null;
-    }
-  }
-
   /**
    * Starts a new stream, replacing any current stream or preparation. The callback is invoked on
-   * the main thread when the stream URL is ready or when preparation fails.
+   * the main thread when the stream URI is ready or when preparation fails.
    *
    * @return the request id, which can be passed to {@link #cancelRequest(long)}
    */
@@ -120,31 +149,11 @@ public class MediaStreamManager {
       previous = activeSession;
       activeSession = null;
       currentRequestId = requestId;
-      preparing = true;
       pendingCallback = callback;
     }
     if (previous != null) {
       closeSessionResources(previous);
     }
-
-    String directoryPath = parentDirectory(file.getPath());
-    try {
-      MediaStreamService.start(appContext, file.getName(), connection.getId(), directoryPath);
-    } catch (Throwable t) {
-      LogUtils.e(TAG, "Could not start streaming service: " + t.getMessage());
-      synchronized (lock) {
-        if (currentRequestId == requestId) {
-          currentRequestId = nextRequestId.incrementAndGet();
-          preparing = false;
-          pendingCallback = null;
-        }
-      }
-      MediaStreamService.stop(appContext);
-      String message = TransferErrorText.reasonFor(appContext, t);
-      mainHandler.post(() -> callback.onError(message));
-      return requestId;
-    }
-
     prepareExecutor.execute(() -> prepare(requestId, connection, file));
     return requestId;
   }
@@ -157,7 +166,6 @@ public class MediaStreamManager {
         return;
       }
       currentRequestId = nextRequestId.incrementAndGet();
-      preparing = false;
       pendingCallback = null;
       if (activeSession != null && activeSession.requestId == requestId) {
         session = activeSession;
@@ -167,15 +175,13 @@ public class MediaStreamManager {
     if (session != null) {
       closeSessionResources(session);
     }
-    MediaStreamService.stop(appContext);
   }
 
-  /** Stops the active stream or pending preparation (e.g. from the notification Stop action). */
+  /** Stops the active stream or pending preparation (for example when no player could open it). */
   public void stopActiveSession() {
     ActiveSession session;
     synchronized (lock) {
       currentRequestId = nextRequestId.incrementAndGet();
-      preparing = false;
       pendingCallback = null;
       session = activeSession;
       activeSession = null;
@@ -183,82 +189,48 @@ public class MediaStreamManager {
     if (session != null) {
       closeSessionResources(session);
     }
-    MediaStreamService.stop(appContext);
   }
 
-  /** Called by the service if it could not enter the foreground. */
-  public void onServiceStartFailed(@NonNull String message) {
-    ActiveSession session;
-    StartCallback callback;
+  /** Returns read access to the active stream if the token belongs to it. */
+  @Nullable
+  StreamAccess getStream(@Nullable String token) {
+    if (token == null || token.isEmpty()) {
+      return null;
+    }
     synchronized (lock) {
-      currentRequestId = nextRequestId.incrementAndGet();
-      preparing = false;
-      session = activeSession;
-      activeSession = null;
-      callback = pendingCallback;
-      pendingCallback = null;
-    }
-    if (session != null) {
-      closeSessionResources(session);
-    }
-    if (callback != null) {
-      mainHandler.post(() -> callback.onError(message));
-    }
-  }
-
-  /** Called when the service is destroyed; cleans up a session that is still running. */
-  public void onServiceDestroyed() {
-    ActiveSession session;
-    StartCallback callback;
-    synchronized (lock) {
-      if (currentRequestId == 0 && activeSession == null && !preparing) {
-        return;
+      if (activeSession != null && activeSession.token.equals(token)) {
+        return new StreamAccess(activeSession);
       }
-      currentRequestId = nextRequestId.incrementAndGet();
-      preparing = false;
-      session = activeSession;
-      activeSession = null;
-      callback = pendingCallback;
-      pendingCallback = null;
     }
-    if (session != null) {
-      closeSessionResources(session);
-    }
-    if (callback != null) {
-      String message = appContext.getString(R.string.stream_service_ended);
-      mainHandler.post(() -> callback.onError(message));
-    }
+    return null;
   }
 
   private void prepare(long requestId, SmbConnection connection, SmbFileItem file) {
     SmbFileStream stream = null;
-    LoopbackHttpServer server = null;
     try {
       stream = smbRepository.openFileStream(connection, file.getPath());
       if (!isCurrent(requestId)) {
         closeQuietly(stream);
         return;
       }
+      String token = UUID.randomUUID().toString().replace("-", "");
       String mimeType = EnhancedFileUtils.getVideoMimeType(file.getName());
-      server = new LoopbackHttpServer(stream, file.getName(), mimeType);
-      server.start();
+      Uri uri = MediaStreamProvider.buildUri(appContext, token, file.getName());
+      ActiveSession session = new ActiveSession(requestId, token, file.getName(), mimeType, stream);
 
-      ActiveSession session = new ActiveSession(requestId, file.getName(), stream, server);
       StartCallback callback;
       synchronized (lock) {
         if (currentRequestId != requestId) {
           // Cancelled or replaced while opening the remote stream.
-          server.close();
           closeQuietly(stream);
           return;
         }
         activeSession = session;
-        preparing = false;
         callback = pendingCallback;
         pendingCallback = null;
+        session.startIdleWatcher();
       }
-      session.startIdleWatcher();
-      StreamInfo info = new StreamInfo(server.getUrl(), mimeType, file.getName());
+      StreamInfo info = new StreamInfo(uri, mimeType, file.getName());
       mainHandler.post(
           () -> {
             synchronized (lock) {
@@ -272,9 +244,6 @@ public class MediaStreamManager {
           });
     } catch (Throwable t) {
       LogUtils.e(TAG, "Could not prepare video stream: " + t.getMessage());
-      if (server != null) {
-        server.close();
-      }
       if (stream != null) {
         closeQuietly(stream);
       }
@@ -282,7 +251,6 @@ public class MediaStreamManager {
       synchronized (lock) {
         if (currentRequestId == requestId) {
           currentRequestId = nextRequestId.incrementAndGet();
-          preparing = false;
           activeSession = null;
           callback = pendingCallback;
           pendingCallback = null;
@@ -291,7 +259,6 @@ public class MediaStreamManager {
       if (callback != null) {
         final StartCallback errorCallback = callback;
         String message = TransferErrorText.reasonFor(appContext, t);
-        MediaStreamService.stop(appContext);
         mainHandler.post(() -> errorCallback.onError(message));
       }
     }
@@ -308,7 +275,6 @@ public class MediaStreamManager {
       return;
     }
     session.shutdownIdleWatcher();
-    session.server.close();
     cleanupExecutor.execute(
         () -> {
           try {
@@ -325,7 +291,6 @@ public class MediaStreamManager {
       if (activeSession == session) {
         currentRequestId = nextRequestId.incrementAndGet();
         activeSession = null;
-        preparing = false;
         pendingCallback = null;
         cleared = true;
       }
@@ -333,20 +298,7 @@ public class MediaStreamManager {
     if (cleared) {
       LogUtils.i(TAG, "Stopping idle video stream for " + session.fileName);
       closeSessionResources(session);
-      MediaStreamService.stop(appContext);
     }
-  }
-
-  static @NonNull String parentDirectory(@Nullable String remotePath) {
-    if (remotePath == null) {
-      return "";
-    }
-    String path = remotePath.replace('\\', '/');
-    while (path.startsWith("/")) {
-      path = path.substring(1);
-    }
-    int slash = path.lastIndexOf('/');
-    return slash <= 0 ? "" : path.substring(0, slash);
   }
 
   private static void closeQuietly(@NonNull SmbFileStream stream) {
@@ -364,25 +316,37 @@ public class MediaStreamManager {
     };
   }
 
-  private final class ActiveSession {
+  final class ActiveSession {
     final long requestId;
+    final String token;
     final String fileName;
+    final String mimeType;
     final SmbFileStream stream;
-    final LoopbackHttpServer server;
+    final AtomicLong lastActivity = new AtomicLong(System.currentTimeMillis());
     final AtomicBoolean closed = new AtomicBoolean(false);
     final ScheduledExecutorService idleWatcher;
 
     ActiveSession(
         long requestId,
+        @NonNull String token,
         @NonNull String fileName,
-        @NonNull SmbFileStream stream,
-        @NonNull LoopbackHttpServer server) {
+        @NonNull String mimeType,
+        @NonNull SmbFileStream stream) {
       this.requestId = requestId;
+      this.token = token;
       this.fileName = fileName;
+      this.mimeType = mimeType;
       this.stream = stream;
-      this.server = server;
       this.idleWatcher =
           Executors.newSingleThreadScheduledExecutor(daemonFactory("MediaStreamIdle"));
+    }
+
+    void touch() {
+      lastActivity.set(System.currentTimeMillis());
+    }
+
+    long lastActivity() {
+      return lastActivity.get();
     }
 
     void startIdleWatcher() {
@@ -391,7 +355,7 @@ public class MediaStreamManager {
             if (closed.get()) {
               return;
             }
-            if (server.isIdle(System.currentTimeMillis(), IDLE_TIMEOUT_MS)) {
+            if (System.currentTimeMillis() - lastActivity() >= IDLE_TIMEOUT_MS) {
               stopIdleSession(this);
             }
           },

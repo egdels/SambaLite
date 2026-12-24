@@ -497,19 +497,8 @@
         <item quantity="other">%1$d / %2$d hôtes analysés</item>
     </plurals>
     <string name="open_file">Ouvrir</string>
-    <string name="open_stream">Ouvrir le flux</string>
     <string name="no_app_to_open_file">Aucune application trouvée pour ouvrir ce fichier</string>
-    <string name="no_app_to_stream_file">Aucune application trouvée pour lire ce flux</string>
     <string name="opening_file">Ouverture de %s…</string>
-    <string name="preparing_stream">Préparation du flux : %1$s…</string>
-    <string name="open_stream_with">Lire la vidéo avec</string>
-    <string name="stream_channel_name">Diffusion vidéo</string>
-    <string name="stream_channel_description">Indique lorsqu’une vidéo est diffusée</string>
-    <string name="streaming_notification_title">Diffusion de %1$s</string>
-    <string name="streaming_notification_text">Touchez pour revenir à SambaLite</string>
-    <string name="stream_stop">Arrêter</string>
-    <string name="stream_service_start_failed">Impossible de démarrer le service de diffusion</string>
-    <string name="stream_service_ended">Le service de diffusion s’est arrêté</string>
     <string name="rename_subtitle">Entrez un nouveau nom</string>
     <string name="search_subtitle">Rechercher des fichiers et dossiers</string>
     <string name="sort_subtitle">Choisissez comment organiser vos fichiers</string>

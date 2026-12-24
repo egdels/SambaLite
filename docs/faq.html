@@ -174,10 +174,10 @@ guest account = nobody</pre>
 
         <div class="faq-item">
             <h3>11. How do I play a video directly from my Samba share without downloading it?</h3>
-            <p>Open the file action dialog for the video and choose <strong>Open stream</strong> instead of <strong>Open</strong>. SambaLite verifies the SMB connection, starts a temporary stream on the device, and shows the system chooser with installed apps that can play network streams (for example VLC, MX Player or mpv). The player can seek while the file stays on the server; no full copy is saved on the device.</p>
+            <p>Open the file action dialog for the video and choose <strong>Open</strong>. Instead of downloading the file first, SambaLite exposes it to the external player as a read-only <code>content://</code> stream backed directly by the SMB share. The player can seek while the file stays on the server; no full copy is saved on the device.</p>
             <ul>
-                <li><strong>Open</strong> still downloads the file into the temporary open-file cache, and <strong>Download</strong> saves a permanent local copy.</li>
-                <li>While streaming, a notification offers <strong>Stop</strong>. The stream also stops after 5 minutes without player activity, and only one stream can be active at a time.</li>
+                <li><strong>Download</strong> saves a permanent local copy. Other file types are still downloaded to the temporary open-file cache before they are opened.</li>
+                <li>Only one stream is active at a time; starting another replaces it, and a stream stops automatically after 5 minutes without player activity.</li>
                 <li>Subtitles embedded in the video are handled by the external player; separate subtitle files (<code>.srt</code>/<code>.vtt</code>) on the share are not supported yet.</li>
                 <li>Codec support depends on the selected player and device. If no compatible player is installed, SambaLite shows an error and does not download the video.</li>
             </ul>

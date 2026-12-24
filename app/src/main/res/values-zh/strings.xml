@@ -462,19 +462,8 @@
     </plurals>
     <string name="search_type">搜索类型</string>
     <string name="open_file">打开</string>
-    <string name="open_stream">打开流</string>
     <string name="no_app_to_open_file">未找到可打开此文件的应用</string>
-    <string name="no_app_to_stream_file">未找到可播放此流的应用</string>
     <string name="opening_file">正在打开 %s…</string>
-    <string name="preparing_stream">正在准备流：%1$s…</string>
-    <string name="open_stream_with">使用以下应用播放视频</string>
-    <string name="stream_channel_name">视频串流</string>
-    <string name="stream_channel_description">显示视频何时正在串流</string>
-    <string name="streaming_notification_title">正在串流 %1$s</string>
-    <string name="streaming_notification_text">点按返回 SambaLite</string>
-    <string name="stream_stop">停止</string>
-    <string name="stream_service_start_failed">无法启动串流服务</string>
-    <string name="stream_service_ended">串流服务已停止</string>
     <string name="rename_subtitle">输入新名称</string>
     <string name="search_subtitle">搜索文件和文件夹</string>
     <string name="sort_subtitle">选择文件排序方式</string>
