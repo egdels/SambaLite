@@ -660,4 +660,8 @@
     <string name="media_location_message_allow">Android entfernt den Aufnahmeort aus Fotos und Videos, die SambaLite hochlädt, wenn du SambaLite nicht erlaubst, ihn zu lesen. Android fragt danach nach dem Zugriff auf deine Fotos: Erlaube ihn. SambaLite sieht dadurch nicht deine Fotos, nur den Aufnahmeort in denen, die es hochlädt, und gibt ihn nur an deinen Server weiter.</string>
     <string name="media_location_continue">Weiter</string>
     <string name="media_location_denied">Fotos und Videos werden ohne Aufnahmeort hochgeladen. Du kannst es später in den App-Einstellungen von Android erlauben.</string>
+    <string name="connections_reset_title">Verbindungen müssen neu eingerichtet werden</string>
+    <string name="connections_reset_message">Die gespeicherten Verbindungen ließen sich nicht entschlüsseln und wurden entfernt. Das passiert, wenn die App-Daten aus einem Backup oder von einem anderen Gerät stammen: Der Schlüssel, der die Passwörter schützt, bleibt auf dem alten Gerät. Bitte richte deine Verbindungen neu ein oder importiere eine Verbindungsdatei.</string>
+    <string name="connections_not_saved_title">Verbindungen können nicht gespeichert werden</string>
+    <string name="connections_not_saved_message">Der sichere Schlüsselspeicher dieses Geräts funktioniert im Moment nicht. SambaLite speichert Passwörter nicht ungeschützt, deshalb bleiben Verbindungen nur erhalten, bis die App geschlossen wird. Ein Neustart des Geräts kann helfen.</string>
 </resources>

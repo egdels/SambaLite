@@ -636,4 +636,8 @@
     <string name="media_location_message_allow">除非您允许 SambaLite 读取位置信息，否则 Android 会从 SambaLite 上传的照片和视频中删除拍摄位置。随后 Android 会询问您照片的访问权限：请允许。SambaLite 不会因此看到您的照片，只会读取其上传的照片中的拍摄位置，并且只将其传给您的服务器。</string>
     <string name="media_location_continue">继续</string>
     <string name="media_location_denied">照片和视频将在不含拍摄位置的情况下上传。您可以稍后在 Android 的应用设置中允许。</string>
+    <string name="connections_reset_title">需要重新设置连接</string>
+    <string name="connections_reset_message">已保存的连接无法解密，已被移除。当应用数据来自备份或其他设备时会出现这种情况：保护密码的密钥留在原设备上。请重新添加连接，或导入连接文件。</string>
+    <string name="connections_not_saved_title">无法保存连接</string>
+    <string name="connections_not_saved_message">此设备的安全密钥存储目前无法使用。SambaLite 不会以未受保护的方式保存密码，因此连接只会保留到应用关闭为止。重启设备可能有帮助。</string>
 </resources>

@@ -660,4 +660,8 @@
     <string name="media_location_message_allow">Android verwijdert de locatie uit foto\'s en video\'s die SambaLite uploadt, tenzij je SambaLite toestaat die te lezen. Android vraagt daarna om toegang tot je foto\'s: sta die toe. SambaLite ziet daardoor je foto\'s niet, alleen de locatie in de foto\'s die het uploadt, en geeft die alleen door aan je server.</string>
     <string name="media_location_continue">Doorgaan</string>
     <string name="media_location_denied">Foto\'s en video\'s worden zonder locatie geüpload. Je kunt het later toestaan in de app-instellingen van Android.</string>
+    <string name="connections_reset_title">Verbindingen moeten opnieuw worden ingesteld</string>
+    <string name="connections_reset_message">De opgeslagen verbindingen konden niet worden ontsleuteld en zijn verwijderd. Dit gebeurt wanneer de app-gegevens uit een back-up of van een ander apparaat komen: de sleutel die de wachtwoorden beschermt, blijft op het oude apparaat. Voeg je verbindingen opnieuw toe of importeer een verbindingsbestand.</string>
+    <string name="connections_not_saved_title">Verbindingen kunnen niet worden opgeslagen</string>
+    <string name="connections_not_saved_message">De beveiligde sleutelopslag van dit apparaat werkt op dit moment niet. SambaLite slaat wachtwoorden niet onbeschermd op, dus verbindingen blijven alleen bewaard tot de app wordt gesloten. Het apparaat opnieuw opstarten kan helpen.</string>
 </resources>

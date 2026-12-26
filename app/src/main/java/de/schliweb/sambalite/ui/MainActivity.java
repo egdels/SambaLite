@@ -586,6 +586,8 @@ public class MainActivity extends AppCompatActivity
               }
             });
 
+    showConnectionStoreNotice();
+
     // Opened from the System Monitor to fix a sync (#50)
     handleEditSyncIntent(getIntent());
   }
@@ -2367,6 +2369,23 @@ public class MainActivity extends AppCompatActivity
    * Explains that access is protected but the device has no screen lock anymore, and offers to set
    * one up or to turn the protection off.
    */
+  /**
+   * Tells the user once when the saved connections were lost or cannot be saved, see {@link
+   * de.schliweb.sambalite.data.repository.ConnectionStore}.
+   */
+  private void showConnectionStoreNotice() {
+    String notice = de.schliweb.sambalite.data.repository.ConnectionStore.takeNotice(this);
+    if (notice == null) return;
+    boolean reset =
+        de.schliweb.sambalite.data.repository.ConnectionStore.NOTICE_RESET.equals(notice);
+    new MaterialAlertDialogBuilder(this)
+        .setTitle(reset ? R.string.connections_reset_title : R.string.connections_not_saved_title)
+        .setMessage(
+            reset ? R.string.connections_reset_message : R.string.connections_not_saved_message)
+        .setPositiveButton(android.R.string.ok, null)
+        .show();
+  }
+
   void showScreenLockRequiredDialog() {
     new MaterialAlertDialogBuilder(this)
         .setTitle(R.string.auth_lock_required_title)

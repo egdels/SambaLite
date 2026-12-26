@@ -4,4 +4,8 @@
      is to come again. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="media_location.xml" />
+    <!-- The saved connections are encrypted with a key in this device's Keystore, which is not
+         part of any backup: a restored copy could not be read. -->
+    <exclude domain="sharedpref" path="sambalite_connections.xml" />
+    <exclude domain="sharedpref" path="connection_store_status.xml" />
 </full-backup-content>

@@ -715,4 +715,8 @@
     <string name="media_location_message_allow">Android usuwa lokalizację ze zdjęć i filmów przesyłanych przez SambaLite, jeśli nie zezwolisz SambaLite na jej odczyt. Następnie Android zapyta o dostęp do Twoich zdjęć: zezwól na niego. SambaLite nie widzi przez to Twoich zdjęć, tylko lokalizację w tych, które przesyła, i przekazuje ją tylko do Twojego serwera.</string>
     <string name="media_location_continue">Dalej</string>
     <string name="media_location_denied">Zdjęcia i filmy zostaną przesłane bez lokalizacji. Możesz na to zezwolić później w ustawieniach aplikacji w Androidzie.</string>
+    <string name="connections_reset_title">Połączenia trzeba skonfigurować ponownie</string>
+    <string name="connections_reset_message">Zapisanych połączeń nie udało się odszyfrować i zostały usunięte. Dzieje się tak, gdy dane aplikacji pochodzą z kopii zapasowej lub z innego urządzenia: klucz chroniący hasła pozostaje na starym urządzeniu. Dodaj połączenia ponownie lub zaimportuj plik połączeń.</string>
+    <string name="connections_not_saved_title">Nie można zapisać połączeń</string>
+    <string name="connections_not_saved_message">Bezpieczny magazyn kluczy tego urządzenia obecnie nie działa. SambaLite nie zapisuje haseł bez ochrony, dlatego połączenia są przechowywane tylko do zamknięcia aplikacji. Ponowne uruchomienie urządzenia może pomóc.</string>
 </resources>

@@ -687,4 +687,8 @@
     <string name="media_location_message_allow">Android supprime la position des photos et vidéos que SambaLite envoie, sauf si vous autorisez SambaLite à la lire. Android demande ensuite l\'accès à vos photos : autorisez-le. SambaLite ne voit pas vos photos pour autant, seulement la position de celles qu\'il envoie, et la transmet uniquement à votre serveur.</string>
     <string name="media_location_continue">Continuer</string>
     <string name="media_location_denied">Les photos et vidéos seront envoyées sans leur position. Vous pourrez l\'autoriser plus tard dans les paramètres de l\'application d\'Android.</string>
+    <string name="connections_reset_title">Les connexions doivent être configurées à nouveau</string>
+    <string name="connections_reset_message">Les connexions enregistrées n’ont pas pu être déchiffrées et ont été supprimées. Cela arrive lorsque les données de l’application proviennent d’une sauvegarde ou d’un autre appareil : la clé qui protège les mots de passe reste sur l’ancien appareil. Ajoutez à nouveau vos connexions ou importez un fichier de connexions.</string>
+    <string name="connections_not_saved_title">Impossible d’enregistrer les connexions</string>
+    <string name="connections_not_saved_message">Le stockage sécurisé des clés de cet appareil ne fonctionne pas pour le moment. SambaLite n’enregistre pas les mots de passe sans protection ; les connexions ne sont donc conservées que jusqu’à la fermeture de l’application. Redémarrer l’appareil peut aider.</string>
 </resources>

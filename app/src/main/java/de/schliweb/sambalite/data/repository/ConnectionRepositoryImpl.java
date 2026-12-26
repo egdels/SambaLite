@@ -10,15 +10,10 @@
 package de.schliweb.sambalite.data.repository;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.security.crypto.EncryptedSharedPreferences;
-import androidx.security.crypto.MasterKey;
 import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.util.LogUtils;
-import java.io.IOException;
-import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -35,40 +30,12 @@ import org.json.JSONObject;
 @Singleton
 public class ConnectionRepositoryImpl implements ConnectionRepository {
 
-  private static final String PREFS_NAME = "sambalite_connections";
-  private static final String KEY_CONNECTIONS = "connections";
-
-  private final SharedPreferences encryptedPrefs;
+  private final ConnectionStore store;
 
   @Inject
-  @SuppressWarnings("deprecation")
   public ConnectionRepositoryImpl(@NonNull Context context) {
     LogUtils.d("ConnectionRepositoryImpl", "Initializing ConnectionRepositoryImpl");
-    // Initialize EncryptedSharedPreferences
-    SharedPreferences prefs;
-    try {
-      MasterKey masterKey =
-          new MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build();
-
-      prefs =
-          EncryptedSharedPreferences.create(
-              context,
-              PREFS_NAME,
-              masterKey,
-              EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-              EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
-      LogUtils.i("ConnectionRepositoryImpl", "EncryptedSharedPreferences initialized successfully");
-    } catch (GeneralSecurityException | IOException e) {
-      // Fallback to regular SharedPreferences in case of error
-      // This should not happen in production, but we need a fallback
-      LogUtils.e(
-          "ConnectionRepositoryImpl",
-          "Failed to initialize EncryptedSharedPreferences: " + e.getMessage());
-      prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-      LogUtils.w("ConnectionRepositoryImpl", "Falling back to regular SharedPreferences");
-    }
-
-    this.encryptedPrefs = prefs;
+    this.store = ConnectionStore.open(context);
   }
 
   @Override
@@ -114,7 +81,10 @@ public class ConnectionRepositoryImpl implements ConnectionRepository {
   @Override
   public @NonNull List<SmbConnection> getAllConnections() {
     LogUtils.d("ConnectionRepositoryImpl", "Getting all connections");
-    String connectionsJson = encryptedPrefs.getString(KEY_CONNECTIONS, "[]");
+    String connectionsJson = store.read();
+    if (connectionsJson == null) {
+      connectionsJson = "[]";
+    }
 
     try {
       JSONArray jsonArray = new JSONArray(connectionsJson);
@@ -163,7 +133,7 @@ public class ConnectionRepositoryImpl implements ConnectionRepository {
         jsonArray.put(jsonObject);
       }
 
-      encryptedPrefs.edit().putString(KEY_CONNECTIONS, jsonArray.toString()).apply();
+      store.write(jsonArray.toString());
       LogUtils.d("ConnectionRepositoryImpl", "Connections saved successfully to preferences");
     } catch (JSONException e) {
       LogUtils.e(

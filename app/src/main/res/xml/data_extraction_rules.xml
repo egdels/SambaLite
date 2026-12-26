@@ -5,8 +5,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="media_location.xml" />
+        <!-- Encrypted with a key in this device's Keystore, unreadable anywhere else. -->
+        <exclude domain="sharedpref" path="sambalite_connections.xml" />
+        <exclude domain="sharedpref" path="connection_store_status.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="media_location.xml" />
+        <!-- Encrypted with a key in this device's Keystore, unreadable anywhere else. -->
+        <exclude domain="sharedpref" path="sambalite_connections.xml" />
+        <exclude domain="sharedpref" path="connection_store_status.xml" />
     </device-transfer>
 </data-extraction-rules>

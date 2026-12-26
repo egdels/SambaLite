@@ -672,4 +672,8 @@
     <string name="media_location_message_allow">Android removes the location from photos and videos that SambaLite uploads, unless you allow SambaLite to read it. Android then asks about access to your photos: choose “Allow”. SambaLite does not get to see your photos through this, only the location in those it uploads, and passes it on to your server only.</string>
     <string name="media_location_continue">Continue</string>
     <string name="media_location_denied">Photos and videos will be uploaded without their location. You can allow it later in the app settings of Android.</string>
+    <string name="connections_reset_title">Connections must be set up again</string>
+    <string name="connections_reset_message">The saved connections could not be decrypted and were removed. This happens when the app data comes from a backup or another device: the key that protects the passwords stays on the old device. Please add your connections again or import a connection file.</string>
+    <string name="connections_not_saved_title">Connections cannot be saved</string>
+    <string name="connections_not_saved_message">The secure key storage of this device does not work at the moment. SambaLite does not save passwords unprotected, so connections are kept only until the app is closed. Restarting the device may help.</string>
 </resources>

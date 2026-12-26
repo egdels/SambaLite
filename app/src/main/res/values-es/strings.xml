@@ -687,4 +687,8 @@
     <string name="media_location_message_allow">Android elimina la ubicación de las fotos y los vídeos que SambaLite sube, a menos que permitas a SambaLite leerla. Después, Android pregunta por el acceso a tus fotos: permítelo. SambaLite no ve tus fotos por ello, solo la ubicación de las que sube, y solo la transmite a tu servidor.</string>
     <string name="media_location_continue">Continuar</string>
     <string name="media_location_denied">Las fotos y los vídeos se subirán sin su ubicación. Puedes permitirlo más tarde en los ajustes de la aplicación de Android.</string>
+    <string name="connections_reset_title">Hay que configurar de nuevo las conexiones</string>
+    <string name="connections_reset_message">Las conexiones guardadas no se pudieron descifrar y se han eliminado. Esto ocurre cuando los datos de la app proceden de una copia de seguridad o de otro dispositivo: la clave que protege las contraseñas se queda en el dispositivo anterior. Añade de nuevo tus conexiones o importa un archivo de conexiones.</string>
+    <string name="connections_not_saved_title">No se pueden guardar las conexiones</string>
+    <string name="connections_not_saved_message">El almacén seguro de claves de este dispositivo no funciona en este momento. SambaLite no guarda contraseñas sin protección, por lo que las conexiones solo se conservan hasta que se cierra la app. Reiniciar el dispositivo puede ayudar.</string>
 </resources>
