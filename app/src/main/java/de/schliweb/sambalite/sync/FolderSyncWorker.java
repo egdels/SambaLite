@@ -1885,8 +1885,10 @@ public class FolderSyncWorker extends Worker {
 
   /** Joins two SMB path segments using backslash separator. */
   private static String smbJoin(String base, String child) {
-    String b = (base == null ? "" : base.replace('/', '\\').trim());
-    String c = (child == null ? "" : child.replace('/', '\\').trim());
+    // No trim(): a name may begin with a space, and the path must name exactly that entry.
+    // Trimmed, " a.txt" became "a.txt", another file, also for the mirror sync's deletions.
+    String b = (base == null ? "" : base.replace('/', '\\'));
+    String c = (child == null ? "" : child.replace('/', '\\'));
     if (b.isEmpty() || b.equals("\\")) b = "";
     if (b.endsWith("\\")) b = b.substring(0, b.length() - 1);
     if (c.startsWith("\\")) c = c.substring(1);

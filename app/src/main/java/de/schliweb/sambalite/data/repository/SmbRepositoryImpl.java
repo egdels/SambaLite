@@ -976,7 +976,8 @@ public class SmbRepositoryImpl implements SmbRepository {
           String oldFilePath = getPathWithoutShare(oldPath);
           int lastSlash = Math.max(oldFilePath.lastIndexOf('/'), oldFilePath.lastIndexOf('\\'));
           String parentPath = (lastSlash > 0) ? oldFilePath.substring(0, lastSlash) : "";
-          String newFilePath = smbJoin(parentPath, newName);
+          // Typed by the user: no accidental spaces around the new name
+          String newFilePath = smbJoin(parentPath, newName.trim());
 
           // A change of case only (Photo.JPG -> photo.jpg) finds the item itself on servers
           // that ignore case, so the existence check would refuse it; the server reports a real
@@ -2216,8 +2217,9 @@ public class SmbRepositoryImpl implements SmbRepository {
   }
 
   static String smbJoin(String base, String child) {
-    String b = (base == null ? "" : base.replace('/', '\\').trim());
-    String c = (child == null ? "" : child.replace('/', '\\').trim());
+    // No trim(): a name may begin with a space, and the path must name exactly that entry
+    String b = (base == null ? "" : base.replace('/', '\\'));
+    String c = (child == null ? "" : child.replace('/', '\\'));
     if (b.isEmpty() || b.equals("\\")) b = "";
     if (b.endsWith("\\")) b = b.substring(0, b.length() - 1);
     if (c.startsWith("\\")) c = c.substring(1);
