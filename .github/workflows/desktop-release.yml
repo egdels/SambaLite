@@ -218,7 +218,7 @@ jobs:
           VERSION=${{ steps.version.outputs.VERSION }}
           cd packages
           ls -l
-          [ "$(ls | wc -l)" = 7 ] || { echo "::error::Expected 7 packages"; exit 1; }
+          [ "$(ls | wc -l)" = 8 ] || { echo "::error::Expected 8 packages"; exit 1; }
           sha256sum SambaLite-* > "SambaLite-$VERSION-SHA256SUMS.txt"
           {
             echo "SambaLite Desktop $VERSION: the desktop app for SMB shares, for Windows, macOS and Linux. It brings its own Java runtime; nothing else has to be installed."
