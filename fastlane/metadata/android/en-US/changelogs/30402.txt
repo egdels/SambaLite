@@ -1,1 +1,5 @@
-- A sync whose server could not be reached no longer holds back the other scheduled syncs for hours. It now waits on its own and is tried again after 15 minutes, then 30, 60 and so on, but never later than its own interval.
+- A sync whose server cannot be reached no longer holds back the other scheduled syncs.
+- Fixes for rare cases in which sync, mirror sync or a failed transfer could delete or overwrite files.
+- Passwords are never stored unencrypted, also after restoring a backup.
+- Leaving the WiFi no longer makes the transfer queue fail; slow connections no longer time out.
+- Two crashes fixed (rotating while opening a file, selecting thousands of files).
