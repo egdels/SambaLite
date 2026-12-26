@@ -114,6 +114,38 @@ public class FileListViewModelTest {
     }
   }
 
+  /**
+   * The user opens a slow folder and goes back before its listing arrives. The listing must not be
+   * shown under the folder the user is in by then, and must be cached for the folder it belongs to.
+   */
+  @Test
+  public void aListingThatArrivesAfterTheUserLeftTheFolder_isNotShownAndCachedForItsOwnFolder()
+      throws Exception {
+    java.util.concurrent.atomic.AtomicReference<String> currentPath =
+        new java.util.concurrent.atomic.AtomicReference<>("slow-folder");
+    when(state.getCurrentPathString()).thenAnswer(invocation -> currentPath.get());
+    when(smbRepository.listFiles(any(SmbConnection.class), anyString()))
+        .thenAnswer(
+            invocation -> {
+              currentPath.set("parent"); // the user goes back while the server still answers
+              return testFiles;
+            });
+
+    try (MockedStatic<IntelligentCacheManager> mockedStatic =
+        mockStatic(IntelligentCacheManager.class)) {
+      mockedStatic.when(IntelligentCacheManager::getInstance).thenReturn(cacheManager);
+      when(cacheManager.getCachedFileList(any(SmbConnection.class), anyString())).thenReturn(null);
+
+      viewModel.loadFiles();
+      Thread.sleep(100);
+
+      verify(smbRepository).listFiles(eq(testConnection), eq("slow-folder"));
+      verify(state, never()).setFiles(any());
+      verify(cacheManager).cacheFileList(eq(testConnection), eq("slow-folder"), eq(testFiles));
+      verify(cacheManager, never()).cacheFileList(any(), eq("parent"), any());
+    }
+  }
+
   @Test
   public void testLoadFiles_fromCache() throws Exception {
     // Arrange

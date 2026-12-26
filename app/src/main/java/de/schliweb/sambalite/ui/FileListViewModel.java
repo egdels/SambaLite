@@ -415,35 +415,45 @@ public class FileListViewModel extends ViewModel {
       state.setLoading(true);
     }
 
+    // See performLoadFiles: the result belongs to this folder, wherever the user is by then.
+    final SmbConnection connection = state.getConnection();
+    final String folderPath = state.getCurrentPathString();
+    final int generation = loadGeneration.incrementAndGet();
+
     executor.execute(
         () -> {
           try {
             // Skip cache and load directly from server
-            List<SmbFileItem> fileList = listCurrentFolder();
+            List<SmbFileItem> fileList =
+                de.schliweb.sambalite.util.InteractiveCalls.withTimeout(
+                    () -> smbRepository.listFiles(connection, folderPath));
             LogUtils.d(
                 "FileListViewModel", "Loaded " + fileList.size() + " files from server: " + path);
 
+            // Update the cache with the fresh data (the full list, not filtered)
+            IntelligentCacheManager.getInstance().cacheFileList(connection, folderPath, fileList);
+
             // Sort and filter files according to the current options
             sortFiles(fileList);
-            fileList = filterHiddenFiles(fileList);
+            List<SmbFileItem> filteredFileList = filterHiddenFiles(fileList);
 
-            // Update the cache with the fresh data
-            IntelligentCacheManager.getInstance()
-                .cacheFileList(state.getConnection(), state.getCurrentPathString(), fileList);
-
-            state.setLoadError(null);
-            state.setFiles(fileList);
-            if (showLoadingIndicator) {
-              state.setLoading(false);
+            if (!isLoadCurrent(generation, connection, folderPath)) {
+              abandonStaleLoad(showLoadingIndicator, folderPath);
+              return;
             }
+            state.setLoadError(null);
+            state.setFiles(filteredFileList);
+            finishLoading(showLoadingIndicator);
           } catch (Exception e) {
             LogUtils.e("FileListViewModel", "Failed to load files: " + e.getMessage());
+            if (!isLoadCurrent(generation, connection, folderPath)) {
+              abandonStaleLoad(showLoadingIndicator, folderPath);
+              return;
+            }
             // Set before the empty list, so the empty list is shown as a load error
             state.setLoadError(MainViewModel.describeFailure(e));
             state.setFiles(new ArrayList<>());
-            if (showLoadingIndicator) {
-              state.setLoading(false);
-            }
+            finishLoading(showLoadingIndicator);
           }
         });
   }
@@ -470,6 +480,14 @@ public class FileListViewModel extends ViewModel {
             () -> performLoadFiles(showLoadingIndicator), LOAD_DEBOUNCE_MS, TimeUnit.MILLISECONDS);
   }
 
+  /** Counts the loads started; a load that is no longer the latest must not show its result. */
+  private final java.util.concurrent.atomic.AtomicInteger loadGeneration =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** A dropped load had switched the loading indicator on; the next finished load hides it. */
+  private final java.util.concurrent.atomic.AtomicBoolean staleLoadingIndicator =
+      new java.util.concurrent.atomic.AtomicBoolean();
+
   /**
    * Performs the actual file loading logic.
    *
@@ -488,6 +506,12 @@ public class FileListViewModel extends ViewModel {
       state.setLoading(true);
     }
 
+    // The folder this load is for. The user may navigate on while the listing is under way, so
+    // the result is stored and shown for this folder only, never for whatever is current later.
+    final SmbConnection connection = state.getConnection();
+    final String folderPath = state.getCurrentPathString();
+    final int generation = loadGeneration.incrementAndGet();
+
     executor.execute(
         () -> {
           // Set thread priority to background to avoid blocking the UI
@@ -495,62 +519,91 @@ public class FileListViewModel extends ViewModel {
           try {
             // Check if we can use cache for loading
             List<SmbFileItem> cachedFiles =
-                IntelligentCacheManager.getInstance()
-                    .getCachedFileList(state.getConnection(), state.getCurrentPathString());
+                IntelligentCacheManager.getInstance().getCachedFileList(connection, folderPath);
             if (cachedFiles != null) {
               LogUtils.d(
                   "FileListViewModel",
-                  "Loaded "
-                      + cachedFiles.size()
-                      + " files from cache: "
-                      + state.getCurrentPathString());
+                  "Loaded " + cachedFiles.size() + " files from cache: " + folderPath);
               // Sort and filter cached files according to current options
               sortFiles(cachedFiles);
               List<SmbFileItem> filteredCachedFiles = filterHiddenFiles(cachedFiles);
+              if (!isLoadCurrent(generation, connection, folderPath)) {
+                abandonStaleLoad(showLoadingIndicator, folderPath);
+                return;
+              }
               state.setLoadError(null);
               state.setFiles(filteredCachedFiles);
-              if (showLoadingIndicator) {
-                state.setLoading(false);
-              }
+              finishLoading(showLoadingIndicator);
 
               // Asynchronously validate the cache
-              validateCacheAsync(state.getConnection(), state.getCurrentPathString());
+              validateCacheAsync(connection, folderPath);
               return;
             }
 
-            List<SmbFileItem> fileList = listCurrentFolder();
+            List<SmbFileItem> fileList =
+                de.schliweb.sambalite.util.InteractiveCalls.withTimeout(
+                    () -> smbRepository.listFiles(connection, folderPath));
             LogUtils.d("FileListViewModel", "Loaded " + fileList.size() + " files from: " + path);
 
             // Sort and filter files according to the current options
             sortFiles(fileList);
             List<SmbFileItem> filteredFileList = filterHiddenFiles(fileList);
+
+            // Cache the loaded file list (the full list, not filtered), under its own folder
+            IntelligentCacheManager.getInstance().cacheFileList(connection, folderPath, fileList);
+
+            if (!isLoadCurrent(generation, connection, folderPath)) {
+              abandonStaleLoad(showLoadingIndicator, folderPath);
+              return;
+            }
             state.setLoadError(null);
 
-            // Cache the loaded file list (the full list, not filtered)
-            IntelligentCacheManager.getInstance()
-                .cacheFileList(state.getConnection(), state.getCurrentPathString(), fileList);
-
             // Prefetch subdirectories for better performance
-            prefetchSubdirectories(state.getConnection(), fileList);
+            prefetchSubdirectories(connection, fileList);
 
             // Preload common search patterns in the background for better search performance
-            IntelligentCacheManager.getInstance()
-                .preloadCommonSearches(state.getConnection(), state.getCurrentPathString());
+            IntelligentCacheManager.getInstance().preloadCommonSearches(connection, folderPath);
 
             state.setFiles(filteredFileList);
-            if (showLoadingIndicator) {
-              state.setLoading(false);
-            }
+            finishLoading(showLoadingIndicator);
           } catch (Exception e) {
             LogUtils.e("FileListViewModel", "Failed to load files: " + e.getMessage());
+            if (!isLoadCurrent(generation, connection, folderPath)) {
+              abandonStaleLoad(showLoadingIndicator, folderPath);
+              return;
+            }
             // Set before the empty list, so the empty list is shown as a load error
             state.setLoadError(MainViewModel.describeFailure(e));
             state.setFiles(new ArrayList<>());
-            if (showLoadingIndicator) {
-              state.setLoading(false);
-            }
+            finishLoading(showLoadingIndicator);
           }
         });
+  }
+
+  /**
+   * Whether a load that was started for {@code folderPath} may still show its result: no newer load
+   * has begun and the browser is still in that folder of that connection.
+   */
+  private boolean isLoadCurrent(int generation, SmbConnection connection, String folderPath) {
+    return generation == loadGeneration.get()
+        && connection == state.getConnection()
+        && folderPath.equals(state.getCurrentPathString());
+  }
+
+  /** A load whose folder is no longer shown: its result is dropped, the next load takes over. */
+  private void abandonStaleLoad(boolean showedLoadingIndicator, String folderPath) {
+    LogUtils.d(
+        "FileListViewModel", "Dropping the listing of a folder left meanwhile: " + folderPath);
+    if (showedLoadingIndicator) {
+      // The next load may run without an indicator of its own; it still has to hide this one.
+      staleLoadingIndicator.set(true);
+    }
+  }
+
+  private void finishLoading(boolean showedLoadingIndicator) {
+    if (showedLoadingIndicator || staleLoadingIndicator.getAndSet(false)) {
+      state.setLoading(false);
+    }
   }
 
   /**
@@ -849,16 +902,5 @@ public class FileListViewModel extends ViewModel {
 
     // Load files for the final destination
     loadFiles();
-  }
-
-  /**
-   * Lists the current folder for the user, who is waiting for it: fails after {@link
-   * de.schliweb.sambalite.util.InteractiveCalls#TIMEOUT_MS} instead of SMBJ's minutes.
-   */
-  private List<SmbFileItem> listCurrentFolder() throws Exception {
-    SmbConnection connection = state.getConnection();
-    String path = state.getCurrentPathString();
-    return de.schliweb.sambalite.util.InteractiveCalls.withTimeout(
-        () -> smbRepository.listFiles(connection, path));
   }
 }
