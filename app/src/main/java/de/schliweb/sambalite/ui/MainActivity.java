@@ -177,18 +177,11 @@ public class MainActivity extends AppCompatActivity
             Runnable then =
                 afterNotificationQuestion != null ? afterNotificationQuestion : () -> {};
             afterNotificationQuestion = null;
-            if (!isGranted) {
-              // Beim ersten Mal: Rationale zeigen (falls möglich) statt direkt in Settings zu
-              // springen
-              if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-                showNotifRationale(then);
-              } else {
-                // Optional: dezente Snackbar/Dialog mit Button "In Einstellungen öffnen"
-                showGoToSettingsDialog(then);
-              }
-            } else {
-              then.run();
-            }
+            // Whatever the answer, go on. A "no" is not followed by a second dialog about the same
+            // thing right away; the next start explains what notifications are for and offers
+            // "Do not show again".
+            LogUtils.d("MainActivity", "Notification permission granted: " + isGranted);
+            then.run();
           });
 
   /**
@@ -475,8 +468,11 @@ public class MainActivity extends AppCompatActivity
 
     // The questions of the start, one after the other: notifications, battery optimization, and
     // for syncs that upload from before #55 the location in their photos
-    maybeRequestNotificationPermission(
-        () -> checkBatteryOptimizationOnFirstRun(this::askMediaLocationForSyncs));
+    // Before them, and not underneath them, what the user has to know about lost connections.
+    showConnectionStoreNotice(
+        () ->
+            maybeRequestNotificationPermission(
+                () -> checkBatteryOptimizationOnFirstRun(this::askMediaLocationForSyncs)));
 
     // Debug: Check if there are already connections loaded
     if (viewModel.getConnections().getValue() != null) {
@@ -585,8 +581,6 @@ public class MainActivity extends AppCompatActivity
                 }
               }
             });
-
-    showConnectionStoreNotice();
 
     // Opened from the System Monitor to fix a sync (#50)
     handleEditSyncIntent(getIntent());
@@ -2424,11 +2418,15 @@ public class MainActivity extends AppCompatActivity
    */
   /**
    * Tells the user once when the saved connections were lost or cannot be saved, see {@link
-   * de.schliweb.sambalite.data.repository.ConnectionStore}.
+   * de.schliweb.sambalite.data.repository.ConnectionStore}, then runs {@code then} (right away if
+   * there is nothing to tell).
    */
-  private void showConnectionStoreNotice() {
+  private void showConnectionStoreNotice(@NonNull Runnable then) {
     String notice = de.schliweb.sambalite.data.repository.ConnectionStore.takeNotice(this);
-    if (notice == null) return;
+    if (notice == null) {
+      then.run();
+      return;
+    }
     boolean reset =
         de.schliweb.sambalite.data.repository.ConnectionStore.NOTICE_RESET.equals(notice);
     new MaterialAlertDialogBuilder(this)
@@ -2436,6 +2434,7 @@ public class MainActivity extends AppCompatActivity
         .setMessage(
             reset ? R.string.connections_reset_message : R.string.connections_not_saved_message)
         .setPositiveButton(android.R.string.ok, null)
+        .setOnDismissListener(d -> then.run())
         .show();
   }
 
