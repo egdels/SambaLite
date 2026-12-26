@@ -91,9 +91,13 @@ public class ConnectionRepositoryImpl implements ConnectionRepository {
       List<SmbConnection> connections = new ArrayList<>(jsonArray.length());
 
       for (int i = 0; i < jsonArray.length(); i++) {
-        JSONObject jsonObject = jsonArray.getJSONObject(i);
-        SmbConnection connection = jsonToConnection(jsonObject);
-        connections.add(connection);
+        try {
+          connections.add(jsonToConnection(jsonArray.getJSONObject(i)));
+        } catch (JSONException e) {
+          // One unreadable entry must not make all the others disappear (and be overwritten by
+          // the next save)
+          LogUtils.e("ConnectionRepositoryImpl", "Skipping unreadable connection " + i + ": " + e);
+        }
       }
 
       LogUtils.d("ConnectionRepositoryImpl", "Retrieved " + connections.size() + " connections");
