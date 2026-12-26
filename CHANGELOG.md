@@ -26,12 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Transfers could disturb each other after an interruption**: A new transfer run could start while the previous one was still stuck in a network call; the old one then marked the file as failed and deleted what the new one was writing.
 - **Deleting a folder on a Windows server followed links**: A junction or symbolic link inside the folder was emptied like a normal folder, which deleted the content of the folder it points to. Only the link is removed now.
 - **Outdated folder lists**: After renaming or deleting a folder and after editing a connection, old lists could be shown for up to five minutes. A file changed on the server without a change to its folder kept its old size and time in the list, and opening it could show the previous copy.
+- **Leaving the WiFi made the whole transfer queue fail**: Every attempt to reach the server counted against each waiting file, so that after a few minutes all of them had failed for good. Waiting files now stay queued until the server can be reached again.
+- **Transfers never finished on slow connections**: Below about 1 Mbit/s (2 Mbit/s for large downloads), for example over a mobile VPN, each block ran into a time limit and the transfer started again from the beginning. Reading and writing now get three minutes per block.
+- **Crash when rotating the screen while a picture or PDF was being opened.**
+- **Crash after "Select all" in folders with several thousand files.**
+- **Files and folders whose name begins with a space** were not found in a folder download; the sync addressed a file of the same name without the space instead.
+- **A full device held back syncs that only upload**, just when the files should get to the server.
+- **Questions at the start**: Declining notifications was followed at once by a second dialog about the same thing. A notice about connections that have to be set up again now comes first instead of underneath the other dialogs.
 
 ### Security
 - **Passwords could be stored unencrypted after restoring a backup**: The saved connections are encrypted with a key that never leaves the device. They were nevertheless part of Android's backup. On a new or reset device the restored file could not be read; SambaLite then showed an empty list and stored every connection added afterwards without encryption, and that file went into the backup again. Connections are now left out of the backup and of device transfers. If saved connections cannot be decrypted, they are removed and SambaLite asks to set them up again or to import a connection file. If the device's key storage does not work at all, connections are kept only until the app is closed, and SambaLite says so. An unencrypted list from an earlier version is encrypted at the first start.
 - **The list of shares was fetched with a half-typed password**: In the connection dialog, SambaLite logged in to the server 1.5 seconds after every pause in typing to show the shares. Typing a password with pauses caused several failed logins in a row, which can make a NAS block the device or lock a domain account. The shares are now fetched when you leave the user name, password or domain field, not while you type in it.
 - **Editing and deleting a connection ask for authentication**: With "Protect access" on, opening a connection asked for the screen lock, but the edit dialog with the saved password and deleting a connection did not.
 - **Sharing to SambaLite accepts only content of other apps**: Another app could hand SambaLite a path to SambaLite's own files for upload, or a file name containing a path, so that the upload landed outside the chosen folder. Shared items are now limited to content provided by other apps, and file names are reduced to the plain name.
+- **Less in the system log**: Release builds wrote file names, server names and local paths to Android's system log, which becomes part of bug reports. They now log warnings and errors only.
 
 ## [3.4.1] - 2026-12-24
 
