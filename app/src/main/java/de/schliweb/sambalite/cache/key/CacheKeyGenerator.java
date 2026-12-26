@@ -23,6 +23,9 @@ import java.util.Locale;
  * generation logic that was previously scattered throughout the original IntelligentCacheManager.
  */
 public class CacheKeyGenerator {
+  /** Longest readable part of a path in a cache key; the hash after it tells paths apart. */
+  private static final int MAX_READABLE_PATH_LENGTH = 60;
+
   private static final String TAG = "CacheKeyGenerator";
 
   // Exception handler for reporting key generation errors
@@ -169,21 +172,22 @@ public class CacheKeyGenerator {
       return "root";
     }
 
-    // Remove leading and trailing slashes
-    String sanitized = path.replaceAll("^/+|/+$", "");
-
-    // Replace special characters with underscores
-    sanitized = sanitized.replaceAll("[^a-zA-Z0-9_\\-./]", "_");
-
-    // Replace multiple slashes with a single slash
-    sanitized = sanitized.replaceAll("/+", "/");
-
-    // Use hash for long paths to avoid key length issues
-    if (sanitized.length() > 100) {
-      sanitized = hashString(sanitized);
+    // Remove leading and trailing slashes, collapse repeated ones
+    String normalized = path.replaceAll("^/+|/+$", "").replaceAll("/+", "/");
+    if (normalized.isEmpty()) {
+      return "root";
     }
 
-    return sanitized;
+    // Readable part: special characters become underscores. This loses information: "照片" and
+    // "文档", or "My Docs" and "My_Docs", come out the same, and the disk cache replaces '/' and
+    // '.' in its file names as well.
+    String readable = normalized.replaceAll("[^a-zA-Z0-9_\\-./]", "_");
+    if (readable.length() > MAX_READABLE_PATH_LENGTH) {
+      readable = readable.substring(0, MAX_READABLE_PATH_LENGTH);
+    }
+
+    // The hash of the real path keeps different folders apart.
+    return readable + "_" + hashString(normalized);
   }
 
   /**

@@ -125,6 +125,41 @@ public class CacheKeyGeneratorTest {
     assertTrue(result.length() <= 100);
   }
 
+  /**
+   * Folder names outside ASCII lose their characters in the readable part of the key. Sibling
+   * folders must still get different keys, or one folder shows the listing of the other.
+   */
+  @Test
+  public void foldersWithNonAsciiNames_getDifferentKeys() {
+    assertNotEquals(
+        generator.generateFileListKey(connection, "照片"),
+        generator.generateFileListKey(connection, "文档"));
+    assertNotEquals(
+        generator.generateFileListKey(connection, "Фото"),
+        generator.generateFileListKey(connection, "Кино"));
+    assertNotEquals(
+        generator.generateFileListKey(connection, "My Docs"),
+        generator.generateFileListKey(connection, "My_Docs"));
+  }
+
+  /** The disk cache replaces '/' and '.' in its file names, the key must already differ. */
+  @Test
+  public void pathsThatDifferOnlyInSeparators_getKeysThatDifferBeyondThem() {
+    String nested = generator.generateFileListKey(connection, "a/b").replaceAll("[^a-zA-Z0-9_-]", "_");
+    String dotted = generator.generateFileListKey(connection, "a.b").replaceAll("[^a-zA-Z0-9_-]", "_");
+    String plain = generator.generateFileListKey(connection, "a_b").replaceAll("[^a-zA-Z0-9_-]", "_");
+    assertNotEquals(nested, dotted);
+    assertNotEquals(nested, plain);
+    assertNotEquals(dotted, plain);
+  }
+
+  @Test
+  public void samePathWithExtraSlashes_getsTheSameKey() {
+    assertEquals(
+        generator.generateFileListKey(connection, "docs/sub"),
+        generator.generateFileListKey(connection, "/docs//sub/"));
+  }
+
   // --- sanitizeSearchQuery ---
 
   @Test
