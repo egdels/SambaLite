@@ -592,7 +592,11 @@ public class FolderSyncWorker extends Worker {
             ensureRemoteDirectoryExists(share, remotePath);
           }
 
-          String rootUri = config.getLocalFolderUri();
+          // The key of this sync's record of transferred files: the local folder, or a key of
+          // its own if another sync uses the same folder
+          String claimed =
+              new SyncRepository(getApplicationContext()).claimStateRoot(config.getId());
+          String rootUri = claimed != null ? claimed : config.getLocalFolderUri();
 
           // Mirror mode is only meaningful for one-way directions; it is ignored for BIDIRECTIONAL.
           boolean mirror =

@@ -172,6 +172,7 @@ public class SyncManager {
     LogUtils.d(TAG, "Editing sync config: " + config.getId());
     String oldFolderUri = config.getLocalFolderUri();
     boolean folderChanged = !localFolderUri.toString().equals(oldFolderUri);
+    String oldStateRoot = syncRepository.stateRootOf(config.getId());
     if (folderChanged) {
       takeFolderPermission(localFolderUri);
       config.setLocalFolderUri(localFolderUri.toString());
@@ -186,7 +187,7 @@ public class SyncManager {
     config.setMirrorUseTrash(mirrorUseTrash);
     updateSyncConfig(config);
     if (folderChanged) {
-      syncRepository.deleteSyncStateForRoot(oldFolderUri);
+      syncRepository.deleteSyncStateForRoot(oldStateRoot != null ? oldStateRoot : oldFolderUri);
     }
   }
 
@@ -206,7 +207,9 @@ public class SyncManager {
     config.setConnectionId(connectionId);
     config.setLastSyncTimestamp(0);
     updateSyncConfig(config);
-    syncRepository.deleteSyncStateForRoot(config.getLocalFolderUri());
+    String stateRoot = syncRepository.stateRootOf(config.getId());
+    syncRepository.deleteSyncStateForRoot(
+        stateRoot != null ? stateRoot : config.getLocalFolderUri());
   }
 
   /**

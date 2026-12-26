@@ -8,11 +8,33 @@
         <!-- Encrypted with a key in this device's Keystore, unreadable anywhere else. -->
         <exclude domain="sharedpref" path="sambalite_connections.xml" />
         <exclude domain="sharedpref" path="connection_store_status.xml" />
+        <!-- What was synced and which transfers are waiting belongs to this device and its
+             folders. Restored on another device, the sync record makes a mirror sync take every
+             file that is not there yet for deleted, and delete it on the server. -->
+        <exclude domain="database" path="sambalite_sync.db" />
+        <exclude domain="database" path="sambalite_sync.db-wal" />
+        <exclude domain="database" path="sambalite_sync.db-shm" />
+        <exclude domain="database" path="sambalite_sync.db-journal" />
+        <exclude domain="database" path="sambalite_transfers.db" />
+        <exclude domain="database" path="sambalite_transfers.db-wal" />
+        <exclude domain="database" path="sambalite_transfers.db-shm" />
+        <exclude domain="database" path="sambalite_transfers.db-journal" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="media_location.xml" />
         <!-- Encrypted with a key in this device's Keystore, unreadable anywhere else. -->
         <exclude domain="sharedpref" path="sambalite_connections.xml" />
         <exclude domain="sharedpref" path="connection_store_status.xml" />
+        <!-- What was synced and which transfers are waiting belongs to this device and its
+             folders. Restored on another device, the sync record makes a mirror sync take every
+             file that is not there yet for deleted, and delete it on the server. -->
+        <exclude domain="database" path="sambalite_sync.db" />
+        <exclude domain="database" path="sambalite_sync.db-wal" />
+        <exclude domain="database" path="sambalite_sync.db-shm" />
+        <exclude domain="database" path="sambalite_sync.db-journal" />
+        <exclude domain="database" path="sambalite_transfers.db" />
+        <exclude domain="database" path="sambalite_transfers.db-wal" />
+        <exclude domain="database" path="sambalite_transfers.db-shm" />
+        <exclude domain="database" path="sambalite_transfers.db-journal" />
     </device-transfer>
 </data-extraction-rules>

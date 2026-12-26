@@ -36,6 +36,14 @@ public class SyncRepository {
   private final SyncStateStore syncStateStore;
   private final Context appContext;
 
+  /**
+   * Guards every read-change-write of the configuration list. The list is one preference value, and
+   * it is changed from the app, the sync workers and the notification actions, each with a
+   * repository of its own: without the lock a change made in between is lost, and a sync the user
+   * just deleted comes back when a run that finishes stores its time.
+   */
+  private static final Object LOCK = new Object();
+
   @Inject
   public SyncRepository(@NonNull Context context) {
     LogUtils.d(TAG, "Initializing SyncRepository");
@@ -52,12 +60,20 @@ public class SyncRepository {
    * @return the saved configuration (with ID set)
    */
   public @NonNull SyncConfig saveSyncConfig(@NonNull SyncConfig config) {
+    synchronized (LOCK) {
+      return saveSyncConfigLocked(config);
+    }
+  }
+
+  private @NonNull SyncConfig saveSyncConfigLocked(@NonNull SyncConfig config) {
     LogUtils.d(TAG, "Saving sync config: " + config);
     List<SyncConfig> configs = getAllSyncConfigs();
 
     if (config.getId() == null || config.getId().isEmpty()) {
       config.setId(UUID.randomUUID().toString());
       LogUtils.d(TAG, "Generated new ID for sync config: " + config.getId());
+      config.setStateKey(null);
+      giveOwnStateKeyIfFolderIsShared(configs, config);
       configs.add(config);
     } else {
       LogUtils.d(TAG, "Updating existing sync config with ID: " + config.getId());
@@ -70,8 +86,20 @@ public class SyncRepository {
         }
       }
       if (index >= 0) {
+        // The caller's copy may be older than the stored one: keep the state key, unless the
+        // local folder changed, which starts a new record
+        SyncConfig stored = configs.get(index);
+        boolean sameFolder =
+            stored.getLocalFolderUri() != null
+                && stored.getLocalFolderUri().equals(config.getLocalFolderUri());
+        config.setStateKey(sameFolder ? stored.getStateKey() : null);
+        if (!sameFolder) {
+          giveOwnStateKeyIfFolderIsShared(configs, config);
+        }
         configs.set(index, config);
       } else {
+        config.setStateKey(null);
+        giveOwnStateKeyIfFolderIsShared(configs, config);
         configs.add(config);
       }
     }
@@ -79,6 +107,59 @@ public class SyncRepository {
     saveConfigsToPrefs(configs);
     LogUtils.i(TAG, "Sync config saved successfully: " + config.getId());
     return config;
+  }
+
+  /**
+   * Gives {@code config} a state key of its own if another sync already keeps its record under the
+   * key {@code config} would use, see {@link SyncConfig#getStateRoot()}.
+   *
+   * @return whether the key was set
+   */
+  private static boolean giveOwnStateKeyIfFolderIsShared(
+      List<SyncConfig> configs, SyncConfig config) {
+    if (config.getStateKey() != null && !config.getStateKey().isEmpty()) return false;
+    String root = config.getStateRoot();
+    if (root.isEmpty()) return false;
+    for (SyncConfig other : configs) {
+      if (other.getId() != null
+          && !other.getId().equals(config.getId())
+          && root.equals(other.getStateRoot())) {
+        config.setStateKey(root + "#" + config.getId());
+        LogUtils.i(TAG, "Sync " + config.getId() + " shares its local folder: own state key");
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The key under which the stored configuration keeps its record of transferred files, after
+   * making sure that no other sync uses the same one. Called by a sync run before it reads or
+   * writes that record.
+   *
+   * @return the key, or {@code null} if the configuration no longer exists
+   */
+  public @Nullable String claimStateRoot(@NonNull String configId) {
+    synchronized (LOCK) {
+      List<SyncConfig> configs = getAllSyncConfigs();
+      for (SyncConfig config : configs) {
+        if (configId.equals(config.getId())) {
+          if (giveOwnStateKeyIfFolderIsShared(configs, config)) {
+            saveConfigsToPrefs(configs);
+          }
+          return config.getStateRoot();
+        }
+      }
+      return null;
+    }
+  }
+
+  /** The state key of the stored configuration, or {@code null} if it does not exist. */
+  public @Nullable String stateRootOf(@NonNull String configId) {
+    for (SyncConfig config : getAllSyncConfigs()) {
+      if (configId.equals(config.getId())) return config.getStateRoot();
+    }
+    return null;
   }
 
   /**
@@ -95,8 +176,12 @@ public class SyncRepository {
       List<SyncConfig> configs = new ArrayList<>(jsonArray.length());
 
       for (int i = 0; i < jsonArray.length(); i++) {
-        JSONObject jsonObject = jsonArray.getJSONObject(i);
-        configs.add(jsonToConfig(jsonObject));
+        try {
+          configs.add(jsonToConfig(jsonArray.getJSONObject(i)));
+        } catch (JSONException | IllegalArgumentException e) {
+          // One unreadable entry must not make all the others disappear
+          LogUtils.e(TAG, "Skipping unreadable sync config " + i + ": " + e.getMessage());
+        }
       }
 
       LogUtils.d(TAG, "Retrieved " + configs.size() + " sync configs");
@@ -147,6 +232,12 @@ public class SyncRepository {
    * @return true if the configuration was found and deleted
    */
   public boolean deleteSyncConfig(@NonNull String configId) {
+    synchronized (LOCK) {
+      return deleteSyncConfigLocked(configId);
+    }
+  }
+
+  private boolean deleteSyncConfigLocked(@NonNull String configId) {
     LogUtils.d(TAG, "Deleting sync config with ID: " + configId);
     List<SyncConfig> configs = getAllSyncConfigs();
 
@@ -154,7 +245,7 @@ public class SyncRepository {
     String localFolderUri = null;
     for (SyncConfig c : configs) {
       if (c.getId().equals(configId)) {
-        localFolderUri = c.getLocalFolderUri();
+        localFolderUri = c.getStateRoot();
         break;
       }
     }
@@ -165,8 +256,11 @@ public class SyncRepository {
       LogUtils.i(TAG, "Sync config deleted successfully: " + configId);
       saveConfigsToPrefs(configs);
 
-      // Clean up sync state DB entries for this config's local folder (off main thread)
-      deleteSyncStateForRoot(localFolderUri);
+      // Clean up this config's record of transferred files (off main thread), unless another
+      // sync still keeps its record under the same key
+      if (!isStateRootInUse(configs, localFolderUri)) {
+        deleteSyncStateForRoot(localFolderUri);
+      }
       deleteRunHistory(configId);
     } else {
       LogUtils.w(TAG, "Sync config not found for deletion: " + configId);
@@ -200,16 +294,28 @@ public class SyncRepository {
    * @return the number of deleted configurations
    */
   public int deleteConfigsForConnection(@NonNull String connectionId) {
+    synchronized (LOCK) {
+      return deleteConfigsForConnectionLocked(connectionId);
+    }
+  }
+
+  private static boolean isStateRootInUse(List<SyncConfig> configs, @Nullable String root) {
+    if (root == null) return false;
+    for (SyncConfig c : configs) {
+      if (root.equals(c.getStateRoot())) return true;
+    }
+    return false;
+  }
+
+  private int deleteConfigsForConnectionLocked(@NonNull String connectionId) {
     LogUtils.d(TAG, "Deleting sync configs for connection: " + connectionId);
     List<SyncConfig> configs = getAllSyncConfigs();
 
     // Collect localFolderUris before removal for DB cleanup
     List<String> rootUris = new ArrayList<>();
     for (SyncConfig c : configs) {
-      if (connectionId.equals(c.getConnectionId())
-          && c.getLocalFolderUri() != null
-          && !c.getLocalFolderUri().isEmpty()) {
-        rootUris.add(c.getLocalFolderUri());
+      if (connectionId.equals(c.getConnectionId()) && !c.getStateRoot().isEmpty()) {
+        rootUris.add(c.getStateRoot());
       }
     }
 
@@ -226,6 +332,7 @@ public class SyncRepository {
 
     if (removed > 0) {
       saveConfigsToPrefs(configs);
+      rootUris.removeIf(root -> isStateRootInUse(configs, root));
       LogUtils.i(TAG, "Deleted " + removed + " sync configs for connection: " + connectionId);
       for (String id : removedIds) {
         deleteRunHistory(id);
@@ -252,6 +359,12 @@ public class SyncRepository {
    * @param timestamp the new timestamp value
    */
   public void updateLastSyncTimestamp(@NonNull String configId, long timestamp) {
+    synchronized (LOCK) {
+      updateLastSyncTimestampLocked(configId, timestamp);
+    }
+  }
+
+  private void updateLastSyncTimestampLocked(@NonNull String configId, long timestamp) {
     LogUtils.d(TAG, "Updating last sync timestamp for config: " + configId);
     List<SyncConfig> configs = getAllSyncConfigs();
 
@@ -305,6 +418,9 @@ public class SyncRepository {
     json.put("wifiOnly", config.isWifiOnly());
     json.put("mirror", config.isMirror());
     json.put("mirrorUseTrash", config.isMirrorUseTrash());
+    if (config.getStateKey() != null && !config.getStateKey().isEmpty()) {
+      json.put("stateKey", config.getStateKey());
+    }
     return json;
   }
 
@@ -323,6 +439,8 @@ public class SyncRepository {
     config.setWifiOnly(json.optBoolean("wifiOnly", false));
     config.setMirror(json.optBoolean("mirror", false));
     config.setMirrorUseTrash(json.optBoolean("mirrorUseTrash", true));
+    String stateKey = json.optString("stateKey", "");
+    config.setStateKey(stateKey.isEmpty() ? null : stateKey);
     return config;
   }
 }

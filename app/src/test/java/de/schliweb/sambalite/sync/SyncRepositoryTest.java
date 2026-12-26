@@ -246,6 +246,117 @@ public class SyncRepositoryTest {
   // Helper
   // =========================================================================
 
+  // =========================================================================
+  // State key (two syncs on one local folder), unreadable entries, concurrent changes
+  // =========================================================================
+
+  @Test
+  public void aSyncOnItsOwnFolder_keepsItsRecordUnderTheFolder() {
+    SyncConfig only = repository.saveSyncConfig(createConfig(null, "conn1", "/a"));
+
+    assertEquals("content://test", only.getStateRoot());
+    assertEquals("content://test", repository.claimStateRoot(only.getId()));
+  }
+
+  @Test
+  public void aSecondSyncOnTheSameFolder_getsARecordOfItsOwn() {
+    SyncConfig first = repository.saveSyncConfig(createConfig(null, "conn1", "/a"));
+    SyncConfig second = repository.saveSyncConfig(createConfig(null, "conn2", "/b"));
+
+    assertEquals("content://test", first.getStateRoot());
+    assertEquals("content://test#" + second.getId(), second.getStateRoot());
+    assertEquals(second.getStateRoot(), repository.getAllSyncConfigs().get(1).getStateRoot());
+  }
+
+  @Test
+  public void anOlderCopySavedAgain_keepsTheStateKey() {
+    repository.saveSyncConfig(createConfig(null, "conn1", "/a"));
+    SyncConfig second = repository.saveSyncConfig(createConfig(null, "conn2", "/b"));
+    String key = second.getStateRoot();
+
+    // The app holds a copy from before the key was given and saves it after an edit
+    SyncConfig stale = createConfig(second.getId(), "conn2", "/b");
+    stale.setIntervalMinutes(15);
+    repository.saveSyncConfig(stale);
+
+    assertEquals(key, repository.stateRootOf(second.getId()));
+  }
+
+  @Test
+  public void twoSyncsThatAlreadyShareAFolder_areSeparatedWhenOneRuns() {
+    // As stored by versions without state keys
+    context()
+        .getSharedPreferences("sambalite_sync_configs", Context.MODE_PRIVATE)
+        .edit()
+        .putString(
+            "sync_configs",
+            "[{\"id\":\"a\",\"connectionId\":\"c1\",\"localFolderUri\":\"content://test\"},"
+                + "{\"id\":\"b\",\"connectionId\":\"c2\",\"localFolderUri\":\"content://test\"}]")
+        .commit();
+
+    String rootA = repository.claimStateRoot("a");
+    String rootB = repository.claimStateRoot("b");
+
+    assertNotEquals(rootA, rootB);
+    assertEquals(rootA, repository.claimStateRoot("a"));
+    assertEquals(rootB, repository.claimStateRoot("b"));
+  }
+
+  @Test
+  public void anUnreadableEntry_doesNotHideTheOthers() {
+    context()
+        .getSharedPreferences("sambalite_sync_configs", Context.MODE_PRIVATE)
+        .edit()
+        .putString(
+            "sync_configs",
+            "[{\"id\":\"a\",\"connectionId\":\"c1\"},"
+                + "{\"connectionId\":\"no id\"},"
+                + "{\"id\":\"c\",\"direction\":\"SIDEWAYS\"},"
+                + "{\"id\":\"d\",\"connectionId\":\"c1\"}]")
+        .commit();
+
+    List<SyncConfig> all = repository.getAllSyncConfigs();
+
+    assertEquals(2, all.size());
+    assertEquals("a", all.get(0).getId());
+    assertEquals("d", all.get(1).getId());
+  }
+
+  /** Workers and the app change the list at the same time, each with its own repository. */
+  @Test
+  public void changesMadeAtTheSameTime_areAllKept() throws Exception {
+    int threads = 4;
+    int perThread = 25;
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(threads);
+    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+    List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+    for (int t = 0; t < threads; t++) {
+      final int thread = t;
+      futures.add(
+          pool.submit(
+              () -> {
+                SyncRepository own = new SyncRepository(context());
+                start.await();
+                for (int i = 0; i < perThread; i++) {
+                  SyncConfig config = createConfig(null, "conn" + thread, "/p" + i);
+                  config.setLocalFolderUri("content://folder/" + thread + "/" + i);
+                  own.saveSyncConfig(config);
+                }
+                return null;
+              }));
+    }
+    start.countDown();
+    for (java.util.concurrent.Future<?> f : futures) f.get();
+    pool.shutdown();
+
+    assertEquals(threads * perThread, repository.getAllSyncConfigs().size());
+  }
+
+  private static Context context() {
+    return ApplicationProvider.getApplicationContext();
+  }
+
   private SyncConfig createConfig(String id, String connectionId, String remotePath) {
     SyncConfig config = new SyncConfig();
     config.setId(id);

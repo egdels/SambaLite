@@ -58,6 +58,21 @@ public class SyncConfig implements Serializable {
    */
   private boolean mirrorUseTrash = true;
 
+  /**
+   * Under which key the files this sync has transferred are remembered, if not under {@link
+   * #localFolderUri}. Set by {@link SyncRepository} when another sync uses the same local folder:
+   * the two would otherwise share one record, each taking the other's files for its own. A mirror
+   * sync would then delete files the other sync put there.
+   */
+  @androidx.annotation.Nullable private String stateKey;
+
+  /** The key of this sync's record of transferred files, see {@link #stateKey}. */
+  @androidx.annotation.NonNull
+  public String getStateRoot() {
+    if (stateKey != null && !stateKey.isEmpty()) return stateKey;
+    return localFolderUri != null ? localFolderUri : "";
+  }
+
   /** Indicates if this sync is currently running. Not persisted. */
   private transient boolean isRunning = false;
 

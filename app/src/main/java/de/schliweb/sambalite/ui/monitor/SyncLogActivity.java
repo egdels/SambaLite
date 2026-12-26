@@ -182,7 +182,7 @@ public class SyncLogActivity extends AppCompatActivity {
           if (!query.isEmpty()) {
             SyncStateStore store = new SyncStateStore(this);
             for (SyncConfig c : configs) {
-              String root = c.getLocalFolderUri();
+              String root = c.getStateRoot();
               if (root == null || root.isEmpty()) continue;
               for (FileSyncState s : store.searchByPath(root, query, TRACKED_LIMIT)) {
                 tracked.add(
