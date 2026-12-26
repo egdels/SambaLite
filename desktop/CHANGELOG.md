@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First release of the desktop app. It is the same product as the Android app, without shared code, and talks to SMB 2/3 servers directly, without mounting the share. It brings its own Java runtime; nothing else has to be installed.
 
 ### Added
-- **File browser**: Browse, open, upload, download, rename, move and delete files and folders on a share, with drag and drop, search, and a preview pane for pictures and PDF files.
+- **File browser**: Browse, open, upload, download, rename, move and delete files and folders on a share, with drag and drop, search, and a preview pane for pictures and PDF files. Pictures and PDF files get small pictures in the list; of a camera photo only the beginning is read for that, where the camera put a small picture there, and photos are shown the way up they were taken.
 - **Connections**: Find servers in the local network, list the shares of a server, and import or export connections as a file that the Android app reads too (without passwords).
 - **Passwords**: Kept by the system and never by the app in plain text: the keychain on macOS, encrypted for the logged-in user on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux.
 - **Transfer queue**: Transfers survive a restart of the app and go on where they stopped. They are tried again by themselves, and wait for a server that cannot be reached.

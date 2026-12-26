@@ -5,11 +5,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import de.schliweb.sambalite.desktop.core.Exif;
+import de.schliweb.sambalite.desktop.core.ExifTest;
 import de.schliweb.sambalite.desktop.core.PdfTest;
+import de.schliweb.sambalite.desktop.core.Remote;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import javafx.scene.control.TextArea;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -127,6 +135,10 @@ public class PreviewTrial extends Trial {
         org.junit.Assert.assertEquals(String.format("%06X", expected), String.format("%06X", actual));
     }
 
+    private static void assertEquals(long expected, long actual) {
+        org.junit.Assert.assertEquals(expected, actual);
+    }
+
     private static void assertEquals(Object expected, Object actual) {
         org.junit.Assert.assertEquals(expected, actual);
     }
@@ -191,6 +203,74 @@ public class PreviewTrial extends Trial {
         choose("riesig.bmp");
         assertTrue(get(() -> window.previewPane.says()) != null);
         assertNull(get(() -> window.previewPane.picture.getImage() == null ? null : "image of an empty file"));
+    }
+
+    /** A share with one file in it, that counts what is read of it. */
+    private static Remote counting(byte[] file, AtomicLong read) {
+        return (Remote) Proxy.newProxyInstance(Remote.class.getClassLoader(), new Class<?>[] {Remote.class},
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("read")) {
+                        throw new UnsupportedOperationException(method.getName());
+                    }
+                    int from = (int) (long) args[1];
+                    return new FilterInputStream(new ByteArrayInputStream(file, from, file.length - from)) {
+                        @Override
+                        public int read(byte[] b, int off, int len) throws IOException {
+                            int n = super.read(b, off, len);
+                            read.addAndGet(Math.max(0, n));
+                            return n;
+                        }
+                    };
+                });
+    }
+
+    @Test
+    public void ofAPhotoWithASmallPictureInsideOnlyTheBeginningIsRead() throws Exception {
+        // red and blue inside, green the photo itself; taken with the camera turned to the left
+        byte[] inside = ExifTest.jpeg(160, 80, 0xFF0000, 0x0000FF);
+        byte[] photo = ExifTest.photo(ExifTest.jpeg(400, 200, 0x00FF00, 0x00FF00), 8, inside, 300_000, false);
+        AtomicLong read = new AtomicLong();
+        Image small = Previews.small(counting(photo, read), new Remote.Entry("foto.JPG", false, photo.length, 0));
+        assertEquals((long) Exif.HEAD, read.get());
+        assertEquals(64.0, small.getWidth(), 0.1);
+        assertEquals(128.0, small.getHeight(), 0.1);
+        assertEquals(0x0000FF, colour(small, 0.5, 0.25), 0x303030); // its right is the top now
+        assertEquals(0xFF0000, colour(small, 0.5, 0.75), 0x303030);
+
+        // one too small to be shown is not used: the photo itself then, each byte read once
+        byte[] tiny = ExifTest.photo(ExifTest.jpeg(400, 200, 0x00FF00, 0x00FF00), 1,
+                ExifTest.jpeg(40, 20, 0xFF0000, 0xFF0000), 300_000, false);
+        read.set(0);
+        small = Previews.small(counting(tiny, read), new Remote.Entry("foto.jpg", false, tiny.length, 0));
+        assertEquals((long) tiny.length, read.get());
+        assertEquals(0x00FF00, colour(small, 0.5, 0.5), 0x303030);
+    }
+
+    @Test
+    public void aPhotoTakenUprightStandsUpright() throws Exception {
+        byte[] photo = ExifTest.photo(ExifTest.jpeg(400, 200, 0xFF0000, 0x0000FF), 6, null, 300_000, true);
+        AtomicLong read = new AtomicLong();
+        Image small = Previews.small(counting(photo, read), new Remote.Entry("foto.jpeg", false, photo.length, 0));
+        assertEquals((long) photo.length, read.get());
+        assertEquals(64.0, small.getWidth(), 0.1);
+        assertEquals(128.0, small.getHeight(), 0.1);
+        assertEquals(0xFF0000, colour(small, 0.5, 0.25), 0x303030); // its left is the top now
+        assertEquals(0x0000FF, colour(small, 0.5, 0.75), 0x303030);
+
+        // the big one beside the list goes the same way
+        Image big = Previews.image(photo, 1000);
+        assertEquals(500.0, big.getWidth(), 0.1);
+        assertEquals(1000.0, big.getHeight(), 0.1);
+        assertEquals(0xFF0000, colour(big, 0.5, 0.25), 0x303030);
+
+        // all eight ways: where the red left half and its upper left corner come to lie
+        byte[] marked = ExifTest.jpeg(400, 200, 0xFF0000, 0x0000FF);
+        double[][] red = {{0.25, 0.5}, {0.75, 0.5}, {0.75, 0.5}, {0.25, 0.5}, {0.5, 0.25}, {0.5, 0.25}, {0.5, 0.75}, {0.5, 0.75}};
+        for (int way = 1; way <= 8; way++) {
+            Image turned = Previews.image(ExifTest.photo(marked, way, null, 0, false), 0);
+            assertEquals(way >= 5 ? 200.0 : 400.0, turned.getWidth(), 0.1);
+            assertEquals(0xFF0000, colour(turned, red[way - 1][0], red[way - 1][1]), 0x303030);
+        }
     }
 
     private List<ImageView> thumbViews() {

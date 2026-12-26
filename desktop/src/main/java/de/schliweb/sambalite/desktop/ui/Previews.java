@@ -1,5 +1,6 @@
 package de.schliweb.sambalite.desktop.ui;
 
+import de.schliweb.sambalite.desktop.core.Exif;
 import de.schliweb.sambalite.desktop.core.Pdf;
 import de.schliweb.sambalite.desktop.core.Remote;
 import java.io.ByteArrayInputStream;
@@ -20,6 +21,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -39,7 +41,8 @@ import javafx.scene.image.WritableImage;
  * Small pictures of pictures and PDFs, for the list: loaded away from the window, the last asked
  * for first, kept in memory and in a folder of the app's, so that a folder seen once comes at once
  * the next time. As the Android app, only files up to 20 MB; made at 128 pixels, so that they stay
- * sharp when shown big, and on screens with more pixels to the point.
+ * sharp when shown big, and on screens with more pixels to the point. Of a photo with a small
+ * picture inside, only the beginning is read; photos are shown the way up the camera held them.
  */
 final class Previews implements AutoCloseable {
 
@@ -48,15 +51,25 @@ final class Previews implements AutoCloseable {
         IMAGE, PDF, TEXT, NONE;
 
         private static final Set<String> IMAGES = Set.of("jpg", "jpeg", "png", "gif", "bmp");
+        private static final Set<String> JPEGS = Set.of("jpg", "jpeg");
         private static final Set<String> TEXTS = Set.of("txt", "text", "md", "markdown", "log", "csv",
                 "tsv", "json", "xml", "yml", "yaml", "ini", "conf", "cfg", "properties", "toml", "nfo",
                 "srt", "sub", "vtt", "m3u", "m3u8", "pls", "cue", "html", "htm", "css", "js", "ts", "java",
                 "kt", "py", "rb", "go", "rs", "c", "h", "cpp", "hpp", "cs", "swift", "sh", "bat", "ps1",
                 "sql", "gradle", "tex", "rtf", "diff", "patch");
 
-        static Kind of(String name) {
+        /** Whether a camera may have written a small picture into its beginning. */
+        static boolean jpeg(String name) {
+            return JPEGS.contains(ending(name));
+        }
+
+        private static String ending(String name) {
             int dot = name.lastIndexOf('.');
-            String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+            return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        }
+
+        static Kind of(String name) {
+            String ext = ending(name);
             return IMAGES.contains(ext) ? IMAGE : ext.equals("pdf") ? PDF : TEXTS.contains(ext) ? TEXT : NONE;
         }
     }
@@ -67,7 +80,8 @@ final class Previews implements AutoCloseable {
     static final long MOST = 20L * 1024 * 1024;
     private static final long CACHE_MOST = 100L * 1024 * 1024;
     private static final long NONE_DAYS = 7;
-    private static final int MAGIC = 0x534C5032; // "SLP2": 128 pixels; "SLP1" had 96, made anew
+    // "SLP3": the way up they were taken; "SLP2" lay as stored, "SLP1" had 96 pixels: made anew
+    private static final int MAGIC = 0x534C5033;
 
     private final Path cache;
     private final Map<String, Image> memory = new LinkedHashMap<>(256, 0.75f, true) {
@@ -208,14 +222,18 @@ final class Previews implements AutoCloseable {
         } catch (IOException ignored) {
             // made anew
         }
-        byte[] bytes = readAll(remote, e.path(), MOST);
         Image made = null;
-        try {
-            made = Kind.of(e.name()) == Kind.PDF ? page(Pdf.get().render(bytes, 0, SIZE, SIZE)) : image(bytes, SIZE);
-        } catch (Pdf.Unavailable x) {
-            return null; // not on this system; nothing to remember on disk
-        } catch (IOException | RuntimeException x) {
-            made = null;
+        if (Kind.of(e.name()) == Kind.PDF) {
+            byte[] bytes = readAll(remote, e.path(), MOST);
+            try {
+                made = page(Pdf.get().render(bytes, 0, SIZE, SIZE));
+            } catch (Pdf.Unavailable x) {
+                return null; // not on this system; nothing to remember on disk
+            } catch (IOException | RuntimeException x) {
+                made = null;
+            }
+        } else {
+            made = small(remote, e);
         }
         try {
             Files.createDirectories(cache);
@@ -232,10 +250,83 @@ final class Previews implements AutoCloseable {
 
     // ---- Pictures
 
-    /** A picture from its bytes, scaled to fit into {@code most} pixels a side; null if it is none. */
+    /**
+     * The small picture of a picture file, or null if it is none. Of a photo, the one the camera
+     * wrote into its beginning, where it is big enough: the rest of the file is not read then.
+     */
+    static Image small(Remote remote, Remote.Entry e) throws IOException {
+        if (!Kind.jpeg(e.name()) || e.size() <= Exif.HEAD) {
+            return image(readAll(remote, e.path(), MOST), SIZE);
+        }
+        byte[] head = readAll(remote, e.path(), 0, Exif.HEAD);
+        Exif exif = Exif.of(head);
+        if (exif.thumbnail() != null) {
+            Image inside = image(exif.thumbnail(), 0, 1);
+            if (inside != null && Math.max(inside.getWidth(), inside.getHeight()) >= SIZE) {
+                Image made = image(exif.thumbnail(), SIZE, exif.orientation());
+                if (made != null) {
+                    return made;
+                }
+            }
+        }
+        byte[] rest = readAll(remote, e.path(), head.length, MOST - head.length);
+        byte[] bytes = Arrays.copyOf(head, head.length + rest.length);
+        System.arraycopy(rest, 0, bytes, head.length, rest.length);
+        return image(bytes, SIZE, exif.orientation());
+    }
+
+    /**
+     * A picture from its bytes, scaled to fit into {@code most} pixels a side and the way up it was
+     * taken; null if it is none.
+     */
     static Image image(byte[] bytes, int most) {
-        Image image = new Image(new ByteArrayInputStream(bytes), most, most, true, true);
-        return image.isError() || image.getWidth() < 1 ? null : image;
+        return image(bytes, most, Exif.of(bytes).orientation());
+    }
+
+    /** The same, turned as {@code orientation} says; as big as it is with {@code most} 0. */
+    static Image image(byte[] bytes, int most, int orientation) {
+        try {
+            Image image = new Image(new ByteArrayInputStream(bytes), most, most, true, true);
+            return image.isError() || image.getWidth() < 1 ? null : turned(image, orientation);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** A picture the way up its camera held it: {@code orientation} as {@link Exif} counts it. */
+    static Image turned(Image image, int orientation) {
+        PixelReader reader = image.getPixelReader();
+        if (orientation < 2 || orientation > 8 || reader == null) {
+            return image;
+        }
+        int w = (int) image.getWidth();
+        int h = (int) image.getHeight();
+        int[] from = new int[w * h];
+        reader.getPixels(0, 0, w, h, PixelFormat.getIntArgbPreInstance(), from, 0, w);
+        boolean side = orientation >= 5;
+        int tw = side ? h : w;
+        int th = side ? w : h;
+        int[] to = new int[tw * th];
+        for (int y = 0; y < th; y++) {
+            for (int x = 0; x < tw; x++) {
+                int sx = switch (orientation) {
+                    case 2, 3 -> w - 1 - x;
+                    case 5, 6 -> y;
+                    case 7, 8 -> w - 1 - y;
+                    default -> x;
+                };
+                int sy = switch (orientation) {
+                    case 3, 4 -> h - 1 - y;
+                    case 5, 8 -> x;
+                    case 6, 7 -> h - 1 - x;
+                    default -> y;
+                };
+                to[y * tw + x] = from[sy * w + sx];
+            }
+        }
+        WritableImage out = new WritableImage(tw, th);
+        out.getPixelWriter().setPixels(0, 0, tw, th, PixelFormat.getIntArgbPreInstance(), to, 0, tw);
+        return out;
     }
 
     /** A page that PDFium drew. */
@@ -248,7 +339,12 @@ final class Previews implements AutoCloseable {
 
     /** The first {@code most} bytes of a file, or all of it when it is smaller. */
     static byte[] readAll(Remote remote, String path, long most) throws IOException {
-        try (InputStream in = remote.read(path, 0)) {
+        return readAll(remote, path, 0, most);
+    }
+
+    /** Up to {@code most} bytes of a file from {@code from} on. */
+    static byte[] readAll(Remote remote, String path, long from, long most) throws IOException {
+        try (InputStream in = remote.read(path, from)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[256 * 1024];
             long left = most;
