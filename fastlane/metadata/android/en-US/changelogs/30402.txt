@@ -3,3 +3,4 @@
 - Passwords are never stored unencrypted, also after restoring a backup.
 - Leaving the WiFi no longer makes the transfer queue fail; slow connections no longer time out.
 - Two crashes fixed (rotating while opening a file, selecting thousands of files).
+- Thumbnails of photos load far less data.
