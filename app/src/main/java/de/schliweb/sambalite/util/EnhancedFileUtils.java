@@ -262,31 +262,11 @@ public class EnhancedFileUtils {
     return FileType.OTHER;
   }
 
-  /**
-   * Whether a file name denotes a video, either by its known video extension or by a {@code
-   * video/*} MIME type.
-   *
-   * @param fileName file name, may include a path
-   * @return true for video files
-   */
+  /** Whether a file name has a {@code video/*} MIME type. */
   public static boolean isVideoFile(@Nullable String fileName) {
-    if (fileName == null || fileName.isEmpty()) return false;
-    FileType type = getFileType(fileName);
-    if (type == FileType.VIDEO) return true;
-    if (type != FileType.UNKNOWN && type != FileType.OTHER) return false;
-    return MimeTypeUtils.getMimeType(fileName).startsWith("video/");
-  }
-
-  /**
-   * Returns the MIME type to give a streamed video to an external player. Falls back to {@code
-   * video/*} for recognised video extensions that the platform MIME map does not know.
-   *
-   * @param fileName video file name
-   * @return a {@code video/*} MIME type
-   */
-  public static @NonNull String getVideoMimeType(@Nullable String fileName) {
-    String mimeType = MimeTypeUtils.getMimeType(fileName);
-    return mimeType.startsWith("video/") ? mimeType : "video/*";
+    return fileName != null
+        && !fileName.isEmpty()
+        && MimeTypeUtils.getMimeType(fileName).startsWith("video/");
   }
 
   // Helper methods for file type detection
@@ -300,10 +280,7 @@ public class EnhancedFileUtils {
   }
 
   private static boolean isVideoExtension(String ext) {
-    String[] videoExts = {
-      "mp4", "avi", "mkv", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ogv", "mpg", "mpeg", "ts",
-      "m2ts", "mts"
-    };
+    String[] videoExts = {"mp4", "avi", "mkv", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ogv"};
     for (String videoExt : videoExts) {
       if (videoExt.equals(ext)) return true;
     }

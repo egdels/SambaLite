@@ -174,11 +174,11 @@ guest account = nobody</pre>
 
         <div class="faq-item">
             <h3>11. How do I play a video directly from my Samba share without downloading it?</h3>
-            <p>Open the file action dialog for the video and choose <strong>Open</strong>. Instead of downloading the file first, SambaLite exposes it to the external player as a read-only <code>content://</code> stream backed directly by the SMB share. The player can seek while the file stays on the server; no full copy is saved on the device.</p>
+            <p>Open the file action dialog for the video and choose <strong>Open</strong>. Instead of downloading the file first, SambaLite lets the external player read the video directly from the SMB share. The player can seek while the file stays on the server; no full copy is saved on the device. A video that is already in the open-file cache opens from the cache, also offline.</p>
             <ul>
                 <li><strong>Download</strong> saves a permanent local copy. Other file types are still downloaded to the temporary open-file cache before they are opened.</li>
-                <li>Only one stream is active at a time; starting another replaces it, and a stream stops automatically after 5 minutes without player activity.</li>
-                <li>Subtitles embedded in the video are handled by the external player; separate subtitle files (<code>.srt</code>/<code>.vtt</code>) on the share are not supported yet.</li>
+                <li>Only one stream is active at a time; starting another replaces it. The stream ends shortly after the player closes the video; after 5 minutes without activity the share connection is released and opened again when playback continues.</li>
+                <li>Subtitles embedded in the video are handled by the external player; separate subtitle files (<code>.srt</code>/<code>.vtt</code>) on the share are not supported.</li>
                 <li>Codec support depends on the selected player and device. If no compatible player is installed, SambaLite shows an error and does not download the video.</li>
             </ul>
         </div>

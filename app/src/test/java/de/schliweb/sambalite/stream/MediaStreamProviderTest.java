@@ -11,18 +11,28 @@ import android.content.Context;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.ProxyFileDescriptorCallback;
+import android.os.storage.StorageManager;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
+import android.system.OsConstants;
+import androidx.annotation.NonNull;
 import androidx.test.core.app.ApplicationProvider;
 import de.schliweb.sambalite.data.model.SmbConnection;
 import de.schliweb.sambalite.data.model.SmbFileItem;
+import de.schliweb.sambalite.data.repository.SmbFileStream;
 import de.schliweb.sambalite.data.repository.SmbRepository;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Date;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -36,8 +46,23 @@ public class MediaStreamProviderTest {
   private static final byte[] CONTENT =
       "0123456789abcdefghijklmnopqrstuvwxyz".getBytes(StandardCharsets.UTF_8);
 
+  private MediaStreamManager manager;
+  private TestProvider provider;
+
+  @After
+  public void tearDown() {
+    if (provider != null) {
+      provider.shutdown();
+    }
+    if (manager != null) {
+      manager.shutdown();
+    }
+  }
+
   private static final class TestProvider extends MediaStreamProvider {
     private final MediaStreamManager manager;
+    ProxyFileDescriptorCallback lastCallback;
+    boolean failOpen;
 
     TestProvider(MediaStreamManager manager) {
       this.manager = manager;
@@ -47,24 +72,39 @@ public class MediaStreamProviderTest {
     MediaStreamManager manager() {
       return manager;
     }
+
+    @Override
+    ParcelFileDescriptor openProxyFileDescriptor(
+        @NonNull StorageManager storageManager,
+        @NonNull ProxyFileDescriptorCallback callback,
+        @NonNull Handler handler)
+        throws IOException {
+      if (failOpen) {
+        throw new IOException("proxy unavailable");
+      }
+      lastCallback = callback;
+      File file = File.createTempFile("stream-provider-test", ".bin");
+      file.deleteOnExit();
+      return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
   }
 
   private static final class Prepared {
     final MediaStreamManager manager;
-    final MediaStreamManager.StreamInfo info;
+    final Uri uri;
 
-    Prepared(MediaStreamManager manager, MediaStreamManager.StreamInfo info) {
+    Prepared(MediaStreamManager manager, Uri uri) {
       this.manager = manager;
-      this.info = info;
+      this.uri = uri;
     }
   }
 
-  private static Prepared prepareStream(Context context) throws Exception {
+  private Prepared prepareStream(Context context) throws Exception {
     SmbRepository repository = mock(SmbRepository.class);
     MediaStreamManagerTest.FakeSmbFileStream stream =
         new MediaStreamManagerTest.FakeSmbFileStream(CONTENT);
     when(repository.openFileStream(any(), anyString())).thenReturn(stream);
-    MediaStreamManager manager = new MediaStreamManager(context, repository);
+    manager = new MediaStreamManager(context, repository, Runnable::run);
     SmbConnection connection = new SmbConnection();
     connection.setId("conn-1");
     SmbFileItem file =
@@ -75,15 +115,15 @@ public class MediaStreamProviderTest {
             CONTENT.length,
             new Date());
 
-    AtomicReference<MediaStreamManager.StreamInfo> infoRef = new AtomicReference<>();
+    AtomicReference<Uri> uriRef = new AtomicReference<>();
     AtomicReference<String> errorRef = new AtomicReference<>();
     manager.startStream(
         connection,
         file,
         new MediaStreamManager.StartCallback() {
           @Override
-          public void onReady(MediaStreamManager.StreamInfo info) {
-            infoRef.set(info);
+          public void onReady(Uri uri, String mimeType) {
+            uriRef.set(uri);
           }
 
           @Override
@@ -91,22 +131,14 @@ public class MediaStreamProviderTest {
             errorRef.set(message);
           }
         });
-    long deadline = System.currentTimeMillis() + 3000;
-    while (System.currentTimeMillis() < deadline) {
-      shadowOf(Looper.getMainLooper()).idle();
-      if (infoRef.get() != null || errorRef.get() != null) {
-        break;
-      }
-      Thread.sleep(10);
-    }
     shadowOf(Looper.getMainLooper()).idle();
     assertNull(errorRef.get());
-    assertNotNull(infoRef.get());
-    return new Prepared(manager, infoRef.get());
+    assertNotNull(uriRef.get());
+    return new Prepared(manager, uriRef.get());
   }
 
-  private static TestProvider attach(MediaStreamManager manager, Context context) {
-    TestProvider provider = new TestProvider(manager);
+  private TestProvider attach(MediaStreamManager manager, Context context) {
+    provider = new TestProvider(manager);
     ProviderInfo info = new ProviderInfo();
     info.authority = context.getPackageName() + ".streamprovider";
     provider.attachInfo(context, info);
@@ -130,11 +162,11 @@ public class MediaStreamProviderTest {
     Prepared prepared = prepareStream(context);
     TestProvider provider = attach(prepared.manager, context);
 
-    assertEquals("video/mp4", provider.getType(prepared.info.getUri()));
+    assertEquals("video/mp4", provider.getType(prepared.uri));
 
     try (Cursor cursor =
         provider.query(
-            prepared.info.getUri(),
+            prepared.uri,
             new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE},
             null,
             null,
@@ -156,7 +188,7 @@ public class MediaStreamProviderTest {
             null));
 
     try {
-      provider.openFile(prepared.info.getUri(), "w");
+      provider.openFile(prepared.uri, "w");
       fail("write mode must be rejected");
     } catch (FileNotFoundException expected) {
       // expected
@@ -167,19 +199,61 @@ public class MediaStreamProviderTest {
     } catch (FileNotFoundException expected) {
       // expected
     }
-    prepared.manager.stopActiveSession();
-    provider.shutdown();
+  }
+
+  @Test
+  public void openFile_readSuccessPathOpensDescriptorAndReleaseStartsGracePeriod()
+      throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    Prepared prepared = prepareStream(context);
+    TestProvider provider = attach(prepared.manager, context);
+
+    try (ParcelFileDescriptor descriptor = provider.openFile(prepared.uri, "r")) {
+      assertNotNull(descriptor);
+      assertNotNull(provider.lastCallback);
+      String token = MediaStreamProvider.tokenFromUri(prepared.uri);
+      assertNotNull(prepared.manager.getStream(token));
+
+      // The open descriptor keeps the session alive beyond the idle timeout and grace period.
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(40));
+      assertNotNull(prepared.manager.getStream(token));
+
+      provider.lastCallback.onRelease();
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+      assertNotNull("Still inside the grace period", prepared.manager.getStream(token));
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+      assertNull("Active stream is gone after the grace period", manager.getStream(token));
+    }
+  }
+
+  @Test
+  public void openFile_failureReleasesDescriptorCount() throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    Prepared prepared = prepareStream(context);
+    TestProvider provider = attach(prepared.manager, context);
+    provider.failOpen = true;
+
+    try {
+      provider.openFile(prepared.uri, "r");
+      fail("proxy open failure must be reported");
+    } catch (FileNotFoundException expected) {
+      // expected
+    }
+
+    String token = MediaStreamProvider.tokenFromUri(prepared.uri);
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+    assertNull("Failed open must not leak a descriptor count", manager.getStream(token));
   }
 
   @Test
   public void callback_readsRequestedOffsetsAndRejectsWritesAndInvalidSizes() throws Exception {
     Context context = ApplicationProvider.getApplicationContext();
     Prepared prepared = prepareStream(context);
-    String token = MediaStreamProvider.tokenFromUri(prepared.info.getUri());
-    MediaStreamManager.StreamAccess access = prepared.manager.getStream(token);
-    assertNotNull(access);
+    String token = MediaStreamProvider.tokenFromUri(prepared.uri);
+    MediaStreamManager.Session session = prepared.manager.getStream(token);
+    assertNotNull(session);
 
-    ProxyFileDescriptorCallback callback = MediaStreamProvider.createCallback(access);
+    ProxyFileDescriptorCallback callback = MediaStreamProvider.createCallback(session);
     assertEquals(CONTENT.length, callback.onGetSize());
 
     byte[] buffer = new byte[8];
@@ -206,6 +280,47 @@ public class MediaStreamProviderTest {
 
     callback.onFsync();
     callback.onRelease();
-    prepared.manager.stopActiveSession();
+  }
+
+  @Test
+  public void callback_readFailureThrowsEio() throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    Prepared prepared = prepareStream(context);
+    String token = MediaStreamProvider.tokenFromUri(prepared.uri);
+    MediaStreamManager.Session session = prepared.manager.getStream(token);
+    assertNotNull(session);
+
+    MediaStreamManager.Session failingSession =
+        prepared.manager
+        .new Session(
+            "failing",
+            "broken.mp4",
+            "video/mp4",
+            new SmbFileStream() {
+              @Override
+              public long getSize() {
+                return 10;
+              }
+
+              @Override
+              public int read(long offset, byte[] buffer, int length) throws IOException {
+                throw new IOException("network lost");
+              }
+
+              @Override
+              public void releaseHandle() {}
+
+              @Override
+              public void close() {}
+            },
+            prepared.uri);
+    ProxyFileDescriptorCallback callback = MediaStreamProvider.createCallback(failingSession);
+    try {
+      callback.onRead(0, 4, new byte[4]);
+      fail("read failure must fail");
+    } catch (ErrnoException expected) {
+      assertEquals(OsConstants.EIO, expected.errno);
+    }
+    assertNotNull(session);
   }
 }

@@ -9,7 +9,7 @@
  */
 package de.schliweb.sambalite.util;
 
-import android.content.ClipData;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -50,13 +50,14 @@ public final class FileOpener {
     Intent intent = new Intent(Intent.ACTION_VIEW);
     intent.setDataAndType(uri, mimeType);
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-    // Also carry the URI in ClipData so the read grant reaches the chosen player reliably.
-    intent.setClipData(ClipData.newRawUri("", uri));
+    if (!(context instanceof Activity)) {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
 
     try {
       context.startActivity(intent);
       return true;
-    } catch (android.content.ActivityNotFoundException | SecurityException e) {
+    } catch (android.content.ActivityNotFoundException e) {
       return false;
     }
   }

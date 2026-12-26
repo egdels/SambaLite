@@ -8,19 +8,16 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-/** Tests video detection and path helpers used by the streaming feature. */
+/** Tests MIME-type based video detection used by the streaming feature. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class VideoStreamHelpersTest {
 
   @Test
-  public void recognizesVideoExtensions() {
+  public void recognizesVideoMimeTypes() {
     assertTrue(EnhancedFileUtils.isVideoFile("movie.mkv"));
     assertTrue(EnhancedFileUtils.isVideoFile("clip.mp4"));
-    assertTrue(EnhancedFileUtils.isVideoFile("clip.mpg"));
-    assertTrue(EnhancedFileUtils.isVideoFile("clip.mpeg"));
-    assertTrue(EnhancedFileUtils.isVideoFile("clip.ts"));
-    assertTrue(EnhancedFileUtils.isVideoFile("clip.m2ts"));
+    assertTrue(EnhancedFileUtils.isVideoFile("clip.webm"));
   }
 
   @Test
@@ -31,11 +28,5 @@ public class VideoStreamHelpersTest {
     assertFalse(EnhancedFileUtils.isVideoFile("README"));
     assertFalse(EnhancedFileUtils.isVideoFile(""));
     assertFalse(EnhancedFileUtils.isVideoFile(null));
-  }
-
-  @Test
-  public void videoMimeType_fallsBackToWildcard() {
-    assertEquals("video/mp4", EnhancedFileUtils.getVideoMimeType("movie.mp4"));
-    assertEquals("video/*", EnhancedFileUtils.getVideoMimeType("movie.unknownvideo"));
   }
 }

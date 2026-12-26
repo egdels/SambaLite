@@ -36,6 +36,13 @@ public interface SmbFileStream extends Closeable {
    */
   int read(long offset, @NonNull byte[] buffer, int length) throws IOException;
 
+  /**
+   * Releases the underlying SMB file handle without ending the stream. A later {@link #read} opens
+   * the file again. Used when playback has been paused for a long time so the share is not kept
+   * busy while the client still holds its descriptor.
+   */
+  void releaseHandle();
+
   @Override
   void close();
 }

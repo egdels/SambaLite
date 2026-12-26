@@ -13,6 +13,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import de.schliweb.sambalite.data.model.SmbConnection;
@@ -20,238 +21,180 @@ import de.schliweb.sambalite.data.model.SmbFileItem;
 import de.schliweb.sambalite.data.repository.SmbFileStream;
 import de.schliweb.sambalite.data.repository.SmbRepository;
 import de.schliweb.sambalite.ui.utils.TransferErrorText;
-import de.schliweb.sambalite.util.EnhancedFileUtils;
 import de.schliweb.sambalite.util.LogUtils;
+import de.schliweb.sambalite.util.MimeTypeUtils;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.inject.Singleton;
 
 /**
- * Owns the single active video stream: prepares the SMB stream, publishes it through {@link
- * MediaStreamProvider} as a {@code content://} URI and stops the stream after five idle minutes or
- * on request.
+ * Owns the active video stream: prepares the SMB stream, publishes it through {@link
+ * MediaStreamProvider} as a {@code content://} URI and keeps it alive while a player holds a
+ * descriptor for it.
  */
 @Singleton
 public class MediaStreamManager {
 
   private static final String TAG = "MediaStreamManager";
 
-  /** How long a stream may go without any client read before it stops. */
+  /** How long playback may be idle while a descriptor is open before the SMB handle is released. */
   public static final long IDLE_TIMEOUT_MS = 5 * 60 * 1000L;
 
-  private static final long IDLE_CHECK_INTERVAL_MS = 30 * 1000L;
+  static final long IDLE_CHECK_INTERVAL_MS = 30 * 1000L;
 
-  /** Information passed to the caller once the stream is ready for the external player. */
-  public static final class StreamInfo {
-    private final Uri uri;
-    private final String mimeType;
-    private final String fileName;
-
-    StreamInfo(@NonNull Uri uri, @NonNull String mimeType, @NonNull String fileName) {
-      this.uri = uri;
-      this.mimeType = mimeType;
-      this.fileName = fileName;
-    }
-
-    public @NonNull Uri getUri() {
-      return uri;
-    }
-
-    public @NonNull String getMimeType() {
-      return mimeType;
-    }
-
-    public @NonNull String getFileName() {
-      return fileName;
-    }
-  }
-
-  /**
-   * Read-only access to the active stream for the content provider's proxy file descriptor
-   * callback. Reads update the idle timer.
-   */
-  public static final class StreamAccess {
-    private final ActiveSession session;
-
-    StreamAccess(@NonNull ActiveSession session) {
-      this.session = session;
-    }
-
-    public @NonNull String getFileName() {
-      return session.fileName;
-    }
-
-    public @NonNull String getMimeType() {
-      return session.mimeType;
-    }
-
-    public long getSize() {
-      session.touch();
-      return session.stream.getSize();
-    }
-
-    public int read(long offset, @NonNull byte[] buffer, int length) throws IOException {
-      session.touch();
-      return session.stream.read(offset, buffer, length);
-    }
-
-    void touch() {
-      session.touch();
-    }
-  }
+  /** How long a stream without open descriptors stays available for the player to reopen it. */
+  static final long GRACE_PERIOD_MS = 30 * 1000L;
 
   /** Callback for the asynchronous start. Called on the main thread. */
   public interface StartCallback {
-    void onReady(@NonNull StreamInfo info);
+    void onReady(@NonNull Uri uri, @NonNull String mimeType);
 
     void onError(@NonNull String message);
   }
 
   private final Context appContext;
   private final SmbRepository smbRepository;
-  private final Handler mainHandler = new Handler(Looper.getMainLooper());
-  private final ExecutorService prepareExecutor =
-      Executors.newCachedThreadPool(daemonFactory("MediaStreamPrepare"));
-  private final ExecutorService cleanupExecutor =
-      Executors.newCachedThreadPool(daemonFactory("MediaStreamCleanup"));
-  private final AtomicLong nextRequestId = new AtomicLong(1);
+  final Executor executor;
+  final Handler mainHandler = new Handler(Looper.getMainLooper());
+  final Object lock = new Object();
 
-  private final Object lock = new Object();
-  private long currentRequestId = 0;
-  private ActiveSession activeSession;
+  private Object pendingPreparation;
   private StartCallback pendingCallback;
+  private Session activeSession;
+  private final Set<Session> liveSessions = new HashSet<>();
+  private boolean shutdown;
 
   public MediaStreamManager(@NonNull Context context, @NonNull SmbRepository smbRepository) {
+    this(context, smbRepository, Executors.newSingleThreadExecutor(daemonFactory("MediaStream")));
+  }
+
+  MediaStreamManager(
+      @NonNull Context context, @NonNull SmbRepository smbRepository, @NonNull Executor executor) {
     this.appContext = context.getApplicationContext();
     this.smbRepository = smbRepository;
+    this.executor = executor;
   }
 
   /**
    * Starts a new stream, replacing any current stream or preparation. The callback is invoked on
    * the main thread when the stream URI is ready or when preparation fails.
-   *
-   * @return the request id, which can be passed to {@link #cancelRequest(long)}
    */
-  public long startStream(
+  public void startStream(
       @NonNull SmbConnection connection,
       @NonNull SmbFileItem file,
       @NonNull StartCallback callback) {
-    long requestId = nextRequestId.incrementAndGet();
-    ActiveSession previous;
+    Object preparation = new Object();
+    Session previous;
     synchronized (lock) {
+      if (shutdown) {
+        return;
+      }
       previous = activeSession;
       activeSession = null;
-      currentRequestId = requestId;
+      pendingPreparation = preparation;
       pendingCallback = callback;
     }
     if (previous != null) {
-      closeSessionResources(previous);
+      retireSession(previous);
     }
-    prepareExecutor.execute(() -> prepare(requestId, connection, file));
-    return requestId;
+    execute(() -> prepare(preparation, connection, file));
   }
 
-  /** Cancels a pending preparation or stops the stream that belongs to the request. */
-  public void cancelRequest(long requestId) {
-    ActiveSession session = null;
+  /** Cancels a pending preparation. An already active stream is left alone. */
+  public void cancelPreparation() {
     synchronized (lock) {
-      if (currentRequestId != requestId) {
-        return;
-      }
-      currentRequestId = nextRequestId.incrementAndGet();
+      pendingPreparation = null;
       pendingCallback = null;
-      if (activeSession != null && activeSession.requestId == requestId) {
-        session = activeSession;
-        activeSession = null;
-      }
-    }
-    if (session != null) {
-      closeSessionResources(session);
     }
   }
 
-  /** Stops the active stream or pending preparation (for example when no player could open it). */
-  public void stopActiveSession() {
-    ActiveSession session;
+  /**
+   * Closes all streams and stops accepting new ones. Primarily used when the app exits and in
+   * tests.
+   */
+  public void shutdown() {
+    List<Session> sessions;
     synchronized (lock) {
-      currentRequestId = nextRequestId.incrementAndGet();
+      shutdown = true;
+      pendingPreparation = null;
       pendingCallback = null;
-      session = activeSession;
       activeSession = null;
+      sessions = new ArrayList<>(liveSessions);
     }
-    if (session != null) {
-      closeSessionResources(session);
+    for (Session session : sessions) {
+      closeSession(session, false);
+    }
+    if (executor instanceof ExecutorService executorService) {
+      executorService.shutdownNow();
     }
   }
 
-  /** Returns read access to the active stream if the token belongs to it. */
+  /** Returns the active stream if the token belongs to it. */
   @Nullable
-  StreamAccess getStream(@Nullable String token) {
+  Session getStream(@Nullable String token) {
     if (token == null || token.isEmpty()) {
       return null;
     }
     synchronized (lock) {
-      if (activeSession != null && activeSession.token.equals(token)) {
-        return new StreamAccess(activeSession);
+      if (activeSession != null && activeSession.token.equals(token) && !activeSession.closed) {
+        return activeSession;
       }
     }
     return null;
   }
 
-  private void prepare(long requestId, SmbConnection connection, SmbFileItem file) {
+  private void prepare(Object preparation, SmbConnection connection, SmbFileItem file) {
     SmbFileStream stream = null;
     try {
       stream = smbRepository.openFileStream(connection, file.getPath());
-      if (!isCurrent(requestId)) {
-        closeQuietly(stream);
-        return;
-      }
-      String token = UUID.randomUUID().toString().replace("-", "");
-      String mimeType = EnhancedFileUtils.getVideoMimeType(file.getName());
-      Uri uri = MediaStreamProvider.buildUri(appContext, token, file.getName());
-      ActiveSession session = new ActiveSession(requestId, token, file.getName(), mimeType, stream);
-
       StartCallback callback;
+      Session session;
       synchronized (lock) {
-        if (currentRequestId != requestId) {
-          // Cancelled or replaced while opening the remote stream.
+        if (shutdown || pendingPreparation != preparation) {
           closeQuietly(stream);
           return;
         }
-        activeSession = session;
+        String token = UUID.randomUUID().toString().replace("-", "");
+        String mimeType = MimeTypeUtils.getMimeType(file.getName());
+        Uri uri = MediaStreamProvider.buildUri(appContext, token, file.getName());
+        session = new Session(token, file.getName(), mimeType, stream, uri);
+        pendingPreparation = null;
         callback = pendingCallback;
         pendingCallback = null;
-        session.startIdleWatcher();
+        activeSession = session;
+        liveSessions.add(session);
       }
-      StreamInfo info = new StreamInfo(uri, mimeType, file.getName());
-      mainHandler.post(
-          () -> {
-            synchronized (lock) {
-              if (currentRequestId != requestId) {
-                return;
+      session.scheduleWatchers();
+      if (callback != null) {
+        mainHandler.post(
+            () -> {
+              synchronized (lock) {
+                if (activeSession != session || session.closed) {
+                  return;
+                }
               }
-            }
-            if (callback != null) {
-              callback.onReady(info);
-            }
-          });
+              callback.onReady(session.uri, session.mimeType);
+            });
+      }
     } catch (Throwable t) {
-      LogUtils.e(TAG, "Could not prepare video stream: " + t.getMessage());
       if (stream != null) {
         closeQuietly(stream);
       }
+      LogUtils.e(TAG, "Could not prepare video stream: " + t.getClass().getSimpleName());
       StartCallback callback = null;
       synchronized (lock) {
-        if (currentRequestId == requestId) {
-          currentRequestId = nextRequestId.incrementAndGet();
-          activeSession = null;
+        if (pendingPreparation == preparation) {
+          pendingPreparation = null;
           callback = pendingCallback;
           pendingCallback = null;
         }
@@ -264,40 +207,62 @@ public class MediaStreamManager {
     }
   }
 
-  private boolean isCurrent(long requestId) {
+  private void retireSession(Session session) {
+    boolean closeNow;
     synchronized (lock) {
-      return currentRequestId == requestId;
+      if (session.closed) {
+        return;
+      }
+      closeNow = session.openDescriptors == 0;
+    }
+    if (closeNow) {
+      closeSession(session);
     }
   }
 
-  private void closeSessionResources(@NonNull ActiveSession session) {
-    if (!session.closed.compareAndSet(false, true)) {
-      return;
+  void closeSession(Session session) {
+    closeSession(session, true);
+  }
+
+  private void closeSession(Session session, boolean async) {
+    synchronized (lock) {
+      if (session.closed) {
+        return;
+      }
+      session.closed = true;
+      liveSessions.remove(session);
+      if (activeSession == session) {
+        activeSession = null;
+      }
     }
-    session.shutdownIdleWatcher();
-    cleanupExecutor.execute(
+    mainHandler.removeCallbacks(session.graceTask);
+    mainHandler.removeCallbacks(session.idleCheck);
+    Runnable close =
         () -> {
           try {
             session.stream.close();
           } catch (Throwable t) {
-            LogUtils.w(TAG, "Error closing SMB stream: " + t.getMessage());
+            LogUtils.w(TAG, "Error closing SMB stream: " + t.getClass().getSimpleName());
           }
-        });
+        };
+    if (!async) {
+      close.run();
+    } else if (!execute(close)) {
+      close.run();
+    }
   }
 
-  void stopIdleSession(@NonNull ActiveSession session) {
-    boolean cleared = false;
-    synchronized (lock) {
-      if (activeSession == session) {
-        currentRequestId = nextRequestId.incrementAndGet();
-        activeSession = null;
-        pendingCallback = null;
-        cleared = true;
-      }
-    }
-    if (cleared) {
-      LogUtils.i(TAG, "Stopping idle video stream for " + session.fileName);
-      closeSessionResources(session);
+  void scheduleGrace(Session session) {
+    mainHandler.removeCallbacks(session.graceTask);
+    mainHandler.postDelayed(session.graceTask, GRACE_PERIOD_MS);
+  }
+
+  boolean execute(Runnable task) {
+    try {
+      executor.execute(task);
+      return true;
+    } catch (RejectedExecutionException e) {
+      return false;
     }
   }
 
@@ -316,56 +281,137 @@ public class MediaStreamManager {
     };
   }
 
-  final class ActiveSession {
-    final long requestId;
+  /** One prepared stream. Its lifetime is tied to the player's open proxy descriptors. */
+  final class Session {
     final String token;
     final String fileName;
     final String mimeType;
     final SmbFileStream stream;
-    final AtomicLong lastActivity = new AtomicLong(System.currentTimeMillis());
-    final AtomicBoolean closed = new AtomicBoolean(false);
-    final ScheduledExecutorService idleWatcher;
+    final Uri uri;
+    final AtomicLong lastActivity = new AtomicLong(SystemClock.uptimeMillis());
+    final Runnable idleCheck = this::checkIdle;
+    final Runnable graceTask = this::onGraceExpired;
 
-    ActiveSession(
-        long requestId,
+    int openDescriptors;
+    boolean closed;
+    boolean handleReleased;
+
+    Session(
         @NonNull String token,
         @NonNull String fileName,
         @NonNull String mimeType,
-        @NonNull SmbFileStream stream) {
-      this.requestId = requestId;
+        @NonNull SmbFileStream stream,
+        @NonNull Uri uri) {
       this.token = token;
       this.fileName = fileName;
       this.mimeType = mimeType;
       this.stream = stream;
-      this.idleWatcher =
-          Executors.newSingleThreadScheduledExecutor(daemonFactory("MediaStreamIdle"));
+      this.uri = uri;
+    }
+
+    @NonNull
+    String getFileName() {
+      return fileName;
+    }
+
+    @NonNull
+    String getMimeType() {
+      return mimeType;
+    }
+
+    long getSize() {
+      touch();
+      return stream.getSize();
+    }
+
+    int read(long offset, @NonNull byte[] buffer, int length) throws IOException {
+      synchronized (lock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+        handleReleased = false;
+      }
+      touch();
+      return stream.read(offset, buffer, length);
     }
 
     void touch() {
-      lastActivity.set(System.currentTimeMillis());
+      lastActivity.set(SystemClock.uptimeMillis());
     }
 
-    long lastActivity() {
-      return lastActivity.get();
+    boolean openDescriptor() {
+      synchronized (lock) {
+        if (closed) {
+          return false;
+        }
+        openDescriptors++;
+        handleReleased = false;
+      }
+      mainHandler.removeCallbacks(graceTask);
+      return true;
     }
 
-    void startIdleWatcher() {
-      idleWatcher.scheduleWithFixedDelay(
-          () -> {
-            if (closed.get()) {
-              return;
-            }
-            if (System.currentTimeMillis() - lastActivity() >= IDLE_TIMEOUT_MS) {
-              stopIdleSession(this);
-            }
-          },
-          IDLE_CHECK_INTERVAL_MS,
-          IDLE_CHECK_INTERVAL_MS,
-          TimeUnit.MILLISECONDS);
+    void releaseDescriptor() {
+      boolean startGrace = false;
+      synchronized (lock) {
+        if (closed) {
+          return;
+        }
+        if (openDescriptors > 0) {
+          openDescriptors--;
+        }
+        startGrace = openDescriptors == 0;
+      }
+      if (startGrace) {
+        scheduleGrace(this);
+      }
     }
 
-    void shutdownIdleWatcher() {
-      idleWatcher.shutdownNow();
+    void scheduleWatchers() {
+      mainHandler.postDelayed(idleCheck, IDLE_CHECK_INTERVAL_MS);
+      scheduleGrace(this);
+    }
+
+    private void checkIdle() {
+      boolean releaseHandle = false;
+      synchronized (lock) {
+        if (closed) {
+          return;
+        }
+        if (openDescriptors > 0
+            && !handleReleased
+            && SystemClock.uptimeMillis() - lastActivity.get() >= IDLE_TIMEOUT_MS) {
+          handleReleased = true;
+          releaseHandle = true;
+        }
+        mainHandler.postDelayed(idleCheck, IDLE_CHECK_INTERVAL_MS);
+      }
+      if (releaseHandle) {
+        execute(
+            () -> {
+              synchronized (lock) {
+                if (closed) {
+                  return;
+                }
+              }
+              try {
+                stream.releaseHandle();
+              } catch (Throwable t) {
+                LogUtils.w(
+                    TAG, "Error releasing SMB stream handle: " + t.getClass().getSimpleName());
+              }
+            });
+      }
+    }
+
+    private void onGraceExpired() {
+      boolean closeNow;
+      synchronized (lock) {
+        closeNow = !closed && openDescriptors == 0;
+      }
+      if (closeNow) {
+        closeSession(this);
+      }
     }
   }
 }

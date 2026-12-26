@@ -50,6 +50,7 @@ import de.schliweb.sambalite.util.FileOpener;
 import de.schliweb.sambalite.util.KeyboardUtils;
 import de.schliweb.sambalite.util.LogUtils;
 import de.schliweb.sambalite.util.PreferencesManager;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -95,14 +96,14 @@ public class FileBrowserActivity extends AppCompatActivity
 
   @Inject MediaStreamManager mediaStreamManager;
 
-  /** Request id of a video stream currently being prepared, or -1. */
-  long pendingStreamRequestId = -1;
+  /** True while a video stream is being prepared. */
+  boolean preparingStream = false;
 
-  private ThumbnailManager thumbnailManager;
+  ThumbnailManager thumbnailManager;
 
   // ViewModels
   FileListViewModel fileListViewModel;
-  private FileOperationsViewModel fileOperationsViewModel;
+  FileOperationsViewModel fileOperationsViewModel;
   SearchViewModel searchViewModel;
 
   // Controllers
@@ -2462,10 +2463,12 @@ public class FileBrowserActivity extends AppCompatActivity
     super.onDestroy();
     LogUtils.d("FileBrowserActivity", "onDestroy called");
 
-    if (pendingStreamRequestId != -1 && mediaStreamManager != null) {
-      long requestId = pendingStreamRequestId;
-      pendingStreamRequestId = -1;
-      mediaStreamManager.cancelRequest(requestId);
+    if (preparingStream
+        && mediaStreamManager != null
+        && isFinishing()
+        && !isChangingConfigurations()) {
+      preparingStream = false;
+      mediaStreamManager.cancelPreparation();
     }
 
     fileOperationsController.removeListener(this);
@@ -2511,43 +2514,61 @@ public class FileBrowserActivity extends AppCompatActivity
       progressController.showError(file.getName(), getString(R.string.invalid_file_or_connection));
       return;
     }
+    File cached = fileOperationsViewModel.findValidCachedFile(file);
+    if (cached != null) {
+      if (thumbnailManager != null) {
+        thumbnailManager.updateThumbnailFromLocalFile(
+            file.getPath(),
+            file.getSize(),
+            file.getLastModified() != null ? file.getLastModified().getTime() : 0L,
+            cached,
+            () -> fileListController.refreshFileItem(file.getPath()));
+      }
+      if (!FileOpener.openFile(this, cached)) {
+        progressController.showError(file.getName(), getString(R.string.no_app_to_open_file));
+      }
+      return;
+    }
     progressController.showDetailedProgressDialog(
         String.format(getString(R.string.opening_file), file.getName()),
         getString(R.string.preparing_ellipsis));
     progressController.setDetailedProgressDialogCancelAction(
         () -> {
-          if (pendingStreamRequestId != -1) {
-            long requestId = pendingStreamRequestId;
-            pendingStreamRequestId = -1;
-            mediaStreamManager.cancelRequest(requestId);
+          if (preparingStream) {
+            preparingStream = false;
+            mediaStreamManager.cancelPreparation();
           }
         });
-    pendingStreamRequestId =
-        mediaStreamManager.startStream(
-            connection,
-            file,
-            new MediaStreamManager.StartCallback() {
-              @Override
-              public void onReady(@NonNull MediaStreamManager.StreamInfo info) {
-                if (isFinishing() || isDestroyed()) return;
-                pendingStreamRequestId = -1;
-                progressController.hideDetailedProgressDialog();
-                if (!FileOpener.openUri(
-                    FileBrowserActivity.this, info.getUri(), info.getMimeType())) {
-                  mediaStreamManager.stopActiveSession();
-                  progressController.showError(
-                      file.getName(), getString(R.string.no_app_to_open_file));
-                }
+    preparingStream = true;
+    mediaStreamManager.startStream(
+        connection,
+        file,
+        new MediaStreamManager.StartCallback() {
+          @Override
+          public void onReady(@NonNull Uri uri, @NonNull String mimeType) {
+            if (isFinishing()) return;
+            preparingStream = false;
+            progressController.hideDetailedProgressDialog();
+            Context openerContext =
+                isDestroyed() ? getApplicationContext() : FileBrowserActivity.this;
+            if (!FileOpener.openUri(openerContext, uri, mimeType)) {
+              if (!isDestroyed()) {
+                progressController.showError(
+                    file.getName(), getString(R.string.no_app_to_open_file));
               }
+            }
+          }
 
-              @Override
-              public void onError(@NonNull String message) {
-                if (isFinishing() || isDestroyed()) return;
-                pendingStreamRequestId = -1;
-                progressController.hideDetailedProgressDialog();
-                progressController.showError(file.getName(), message);
-              }
-            });
+          @Override
+          public void onError(@NonNull String message) {
+            if (isFinishing()) return;
+            preparingStream = false;
+            progressController.hideDetailedProgressDialog();
+            if (!isDestroyed()) {
+              progressController.showError(file.getName(), message);
+            }
+          }
+        });
   }
 
   /** Downloads a file to the local cache and opens it with an appropriate external app. */

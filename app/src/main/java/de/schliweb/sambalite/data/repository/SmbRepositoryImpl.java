@@ -62,9 +62,16 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final int TRANSFER_BUFFER_SIZE = 8 * 1024 * 1024;
   // Copy buffer used when shoveling bytes between SMB streams and local files.
   private static final int COPY_BUFFER_SIZE = 256 * 1024;
-  // Retry limits for long-lived streaming reads and for opening a stream.
-  private static final int MAX_STREAM_OPEN_ATTEMPTS = 3;
-  private static final int MAX_STREAM_READ_ATTEMPTS = 3;
+  // Long-lived streaming reads fail after one retry or a total deadline, whichever comes first.
+  private static final int MAX_STREAM_READ_ATTEMPTS = 2;
+  private static final long STREAM_READ_DEADLINE_MS = 12_000L;
+  static final ExecutorService STREAM_READ_EXECUTOR =
+      Executors.newCachedThreadPool(
+          r -> {
+            Thread thread = new Thread(r, "SmbStreamRead");
+            thread.setDaemon(true);
+            return thread;
+          });
 
   @NonNull private final SMBClient smbClient;
 
@@ -685,7 +692,7 @@ public class SmbRepositoryImpl implements SmbRepository {
     return withShareWithRetry(connection, callback, 1);
   }
 
-  private CachedShare getOrCreateShare(SmbConnection connection) throws Exception {
+  CachedShare getOrCreateShare(SmbConnection connection) throws Exception {
     String connectionId = cacheKey(connection);
     String settings = sessionSettings(connection);
 
@@ -1239,54 +1246,15 @@ public class SmbRepositoryImpl implements SmbRepository {
   public @NonNull SmbFileStream openFileStream(
       @NonNull SmbConnection connection, @NonNull String remotePath) throws Exception {
     String filePath = getPathWithoutShare(remotePath);
-    String connectionId = cacheKey(connection);
-    Exception lastException = null;
-    for (int attempt = 1; attempt <= MAX_STREAM_OPEN_ATTEMPTS; attempt++) {
-      CachedShare cached = null;
-      boolean activeAcquired = false;
-      try {
-        cached = getOrCreateShare(connection);
-        cached.activeOperations.incrementAndGet();
-        activeAcquired = true;
-        File remoteFile =
-            cached.share.openFile(
-                filePath,
-                EnumSet.of(AccessMask.GENERIC_READ),
-                null,
-                SMB2ShareAccess.ALL,
-                SMB2CreateDisposition.FILE_OPEN,
-                null);
-        long size;
-        try {
-          size = remoteFile.getFileInformation().getStandardInformation().getEndOfFile();
-        } catch (Exception e) {
-          try {
-            remoteFile.close();
-          } catch (Exception ignored) {
-          }
-          throw e;
-        }
-        return new SmbFileStreamImpl(connection, connectionId, filePath, cached, remoteFile, size);
-      } catch (Exception e) {
-        lastException = e;
-        if (activeAcquired) {
-          if (!leavesSessionUsable(e)) {
-            retireCachedShare(connectionId, cached);
-          }
-          releaseCachedShare(cached);
-        }
-        if (attempt >= MAX_STREAM_OPEN_ATTEMPTS || leavesSessionUsable(e)) {
-          break;
-        }
-        try {
-          Thread.sleep(300L * attempt);
-        } catch (InterruptedException ie) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Stream open interrupted", ie);
-        }
-      }
+    SmbFileStreamImpl stream = new SmbFileStreamImpl(connection, cacheKey(connection), filePath);
+    try {
+      stream.ensureOpen();
+      stream.readInitialSize();
+      return stream;
+    } catch (Exception e) {
+      stream.close();
+      throw new IOException("Failed to open SMB stream", e);
     }
-    throw new IOException("Failed to open SMB stream: " + remotePath, lastException);
   }
 
   /** A read-only SMB file handle that keeps its cached share busy until it is closed. */
@@ -1294,26 +1262,18 @@ public class SmbRepositoryImpl implements SmbRepository {
     private final SmbConnection connection;
     private final String connectionId;
     private final String filePath;
-    private final long size;
-    private final Object readLock = new Object();
+    private final ReentrantLock stateLock = new ReentrantLock();
+    private final AtomicBoolean readInProgress = new AtomicBoolean(false);
 
     private volatile boolean closed;
+    private volatile long size;
     private CachedShare cachedShare;
     private File remoteFile;
 
-    SmbFileStreamImpl(
-        SmbConnection connection,
-        String connectionId,
-        String filePath,
-        CachedShare cachedShare,
-        File remoteFile,
-        long size) {
+    SmbFileStreamImpl(SmbConnection connection, String connectionId, String filePath) {
       this.connection = connection;
       this.connectionId = connectionId;
       this.filePath = filePath;
-      this.cachedShare = cachedShare;
-      this.remoteFile = remoteFile;
-      this.size = size;
     }
 
     @Override
@@ -1335,53 +1295,125 @@ public class SmbRepositoryImpl implements SmbRepository {
       if (offset < 0) {
         throw new IOException("Negative read offset: " + offset);
       }
+      if (closed) {
+        throw new IOException("Stream is closed");
+      }
       long available = size - offset;
       if (available <= 0) {
         return 0;
       }
       int toRead = (int) Math.min((long) length, available);
-      synchronized (readLock) {
+      if (!readInProgress.compareAndSet(false, true)) {
+        throw new IOException("A previous stream read did not finish in time");
+      }
+      long deadlineNanos =
+          System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STREAM_READ_DEADLINE_MS);
+      Future<Integer> future;
+      try {
+        future =
+            STREAM_READ_EXECUTOR.submit(
+                () -> readWithinDeadline(offset, buffer, toRead, deadlineNanos));
+      } catch (RuntimeException e) {
+        readInProgress.set(false);
+        throw new IOException("Could not start SMB stream read", e);
+      }
+      try {
+        return future.get(STREAM_READ_DEADLINE_MS, TimeUnit.MILLISECONDS);
+      } catch (TimeoutException e) {
+        future.cancel(false);
+        throw new IOException("SMB stream read timed out", e);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        future.cancel(false);
+        throw new IOException("SMB stream read interrupted", e);
+      } catch (ExecutionException e) {
+        Throwable cause = e.getCause();
+        if (cause instanceof IOException ioException) {
+          throw ioException;
+        }
+        throw new IOException("Failed to read SMB stream", cause);
+      }
+    }
+
+    private int readWithinDeadline(long offset, byte[] buffer, int toRead, long deadlineNanos)
+        throws IOException {
+      try {
         Exception lastException = null;
         for (int attempt = 1; attempt <= MAX_STREAM_READ_ATTEMPTS; attempt++) {
           if (closed) {
             throw new IOException("Stream is closed");
           }
+          if (System.nanoTime() - deadlineNanos >= 0) {
+            break;
+          }
+          stateLock.lock();
           try {
-            ensureOpen();
-            int read = remoteFile.read(buffer, offset, 0, toRead);
-            return Math.max(0, read);
-          } catch (Exception e) {
-            lastException = e;
-            boolean rejected = leavesSessionUsable(e);
-            dropHandle(!rejected);
-            LogUtils.w(
-                "SmbRepositoryImpl",
-                "Stream read failed (attempt "
-                    + attempt
-                    + "/"
-                    + MAX_STREAM_READ_ATTEMPTS
-                    + ") at offset "
-                    + offset
-                    + " for "
-                    + filePath
-                    + ": "
-                    + e.getMessage());
-            if (closed || rejected || attempt >= MAX_STREAM_READ_ATTEMPTS) {
-              break;
+            if (closed) {
+              throw new IOException("Stream is closed");
             }
+            int read;
             try {
-              Thread.sleep(300L * attempt);
+              ensureOpenLocked();
+              read = remoteFile.read(buffer, offset, 0, toRead);
+            } catch (Exception e) {
+              lastException = e;
+              boolean rejected = leavesSessionUsable(e);
+              dropHandleLocked(!rejected);
+              LogUtils.w(
+                  "SmbRepositoryImpl",
+                  "Stream read failed (attempt "
+                      + attempt
+                      + "/"
+                      + MAX_STREAM_READ_ATTEMPTS
+                      + ") at offset "
+                      + offset
+                      + ": "
+                      + e.getClass().getSimpleName());
+              if (closed || rejected || attempt >= MAX_STREAM_READ_ATTEMPTS) {
+                break;
+              }
+              read = -1;
+            }
+            if (read >= 0) {
+              if (closed) {
+                dropHandleLocked(false);
+                throw new IOException("Stream is closed");
+              }
+              return Math.max(0, read);
+            }
+          } finally {
+            stateLock.unlock();
+          }
+          long remainingNanos = deadlineNanos - System.nanoTime();
+          if (remainingNanos <= 0) {
+            break;
+          }
+          long sleepMs = Math.min(300L * attempt, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+          if (sleepMs > 0) {
+            try {
+              Thread.sleep(sleepMs);
             } catch (InterruptedException ie) {
               Thread.currentThread().interrupt();
               throw new IOException("Stream read interrupted", ie);
             }
           }
         }
-        throw new IOException("Failed to read SMB stream: " + filePath, lastException);
+        throw new IOException("Failed to read SMB stream", lastException);
+      } finally {
+        readInProgress.set(false);
       }
     }
 
-    private void ensureOpen() throws Exception {
+    void ensureOpen() throws Exception {
+      stateLock.lock();
+      try {
+        ensureOpenLocked();
+      } finally {
+        stateLock.unlock();
+      }
+    }
+
+    private void ensureOpenLocked() throws Exception {
       if (remoteFile != null) {
         return;
       }
@@ -1407,7 +1439,22 @@ public class SmbRepositoryImpl implements SmbRepository {
       }
     }
 
-    private void dropHandle(boolean retireShare) {
+    void readInitialSize() throws Exception {
+      stateLock.lock();
+      try {
+        if (remoteFile == null) {
+          throw new IOException("Stream is not open");
+        }
+        size = remoteFile.getFileInformation().getStandardInformation().getEndOfFile();
+      } catch (Exception e) {
+        dropHandleLocked(!leavesSessionUsable(e));
+        throw e;
+      } finally {
+        stateLock.unlock();
+      }
+    }
+
+    private void dropHandleLocked(boolean retireShare) {
       File file = remoteFile;
       remoteFile = null;
       CachedShare cached = cachedShare;
@@ -1416,7 +1463,9 @@ public class SmbRepositoryImpl implements SmbRepository {
         try {
           file.close();
         } catch (Exception e) {
-          LogUtils.w("SmbRepositoryImpl", "Error closing stream file handle: " + e.getMessage());
+          LogUtils.w(
+              "SmbRepositoryImpl",
+              "Error closing stream file handle: " + e.getClass().getSimpleName());
         }
       }
       if (cached != null) {
@@ -1428,13 +1477,33 @@ public class SmbRepositoryImpl implements SmbRepository {
     }
 
     @Override
+    public void releaseHandle() {
+      if (closed) {
+        return;
+      }
+      if (stateLock.tryLock()) {
+        try {
+          if (!closed) {
+            dropHandleLocked(false);
+          }
+        } finally {
+          stateLock.unlock();
+        }
+      }
+    }
+
+    @Override
     public void close() {
       if (closed) {
         return;
       }
       closed = true;
-      synchronized (readLock) {
-        dropHandle(false);
+      if (stateLock.tryLock()) {
+        try {
+          dropHandleLocked(false);
+        } finally {
+          stateLock.unlock();
+        }
       }
     }
   }

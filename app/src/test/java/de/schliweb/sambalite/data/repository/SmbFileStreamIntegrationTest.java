@@ -87,6 +87,12 @@ public class SmbFileStreamIntegrationTest {
 
       assertEquals(0, stream.read(expected.length, buffer, buffer.length));
       assertEquals(0, stream.read(expected.length + 100L, buffer, buffer.length));
+
+      // Releasing the SMB handle keeps the stream usable; the next read opens it again.
+      stream.releaseHandle();
+      byte[] reopened = new byte[4];
+      assertEquals(4, stream.read(0, reopened, reopened.length));
+      assertArrayEquals(Arrays.copyOf(expected, 4), reopened);
     }
 
     // Closing is idempotent and the file can be opened again after closing.

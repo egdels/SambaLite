@@ -95,8 +95,8 @@ public class MediaStreamProvider extends ContentProvider {
 
   @Override
   public @Nullable String getType(@NonNull Uri uri) {
-    MediaStreamManager.StreamAccess access = resolve(uri);
-    return access != null ? access.getMimeType() : null;
+    MediaStreamManager.Session session = resolve(uri);
+    return session != null ? session.getMimeType() : null;
   }
 
   @Override
@@ -106,8 +106,8 @@ public class MediaStreamProvider extends ContentProvider {
       @Nullable String selection,
       @Nullable String[] selectionArgs,
       @Nullable String sortOrder) {
-    MediaStreamManager.StreamAccess access = resolve(uri);
-    if (access == null) {
+    MediaStreamManager.Session session = resolve(uri);
+    if (session == null) {
       return null;
     }
     String[] columns =
@@ -119,9 +119,9 @@ public class MediaStreamProvider extends ContentProvider {
     for (int i = 0; i < columns.length; i++) {
       String column = columns[i];
       if (OpenableColumns.DISPLAY_NAME.equals(column)) {
-        row[i] = access.getFileName();
+        row[i] = session.getFileName();
       } else if (OpenableColumns.SIZE.equals(column)) {
-        row[i] = access.getSize();
+        row[i] = session.getSize();
       } else {
         row[i] = null;
       }
@@ -136,9 +136,9 @@ public class MediaStreamProvider extends ContentProvider {
     if (!"r".equals(mode)) {
       throw new FileNotFoundException("Stream provider is read-only");
     }
-    MediaStreamManager.StreamAccess access = resolve(uri);
-    if (access == null) {
-      throw new FileNotFoundException("No active stream for " + uri);
+    MediaStreamManager.Session session = resolve(uri);
+    if (session == null) {
+      throw new FileNotFoundException("No active stream");
     }
     Context context = getContext();
     StorageManager storageManager =
@@ -146,22 +146,35 @@ public class MediaStreamProvider extends ContentProvider {
     if (storageManager == null) {
       throw new FileNotFoundException("StorageManager unavailable");
     }
-    access.touch();
+    if (!session.openDescriptor()) {
+      throw new FileNotFoundException("No active stream");
+    }
+    session.touch();
     try {
-      return storageManager.openProxyFileDescriptor(
-          ParcelFileDescriptor.MODE_READ_ONLY, createCallback(access), callbackHandler());
+      return openProxyFileDescriptor(storageManager, createCallback(session), callbackHandler());
     } catch (IOException e) {
-      LogUtils.w(TAG, "Could not open proxy file descriptor: " + e.getMessage());
-      throw new FileNotFoundException("Could not open stream: " + e.getMessage());
+      session.releaseDescriptor();
+      LogUtils.w(TAG, "Could not open proxy file descriptor: " + e.getClass().getSimpleName());
+      throw new FileNotFoundException("Could not open stream");
     }
   }
 
+  @NonNull
+  ParcelFileDescriptor openProxyFileDescriptor(
+      @NonNull StorageManager storageManager,
+      @NonNull ProxyFileDescriptorCallback callback,
+      @NonNull Handler handler)
+      throws IOException {
+    return storageManager.openProxyFileDescriptor(
+        ParcelFileDescriptor.MODE_READ_ONLY, callback, handler);
+  }
+
   static @NonNull ProxyFileDescriptorCallback createCallback(
-      @NonNull MediaStreamManager.StreamAccess access) {
+      @NonNull MediaStreamManager.Session session) {
     return new ProxyFileDescriptorCallback() {
       @Override
       public long onGetSize() {
-        return access.getSize();
+        return session.getSize();
       }
 
       @Override
@@ -170,16 +183,10 @@ public class MediaStreamProvider extends ContentProvider {
           throw new ErrnoException("read", OsConstants.EINVAL);
         }
         try {
-          return access.read(offset, data, size);
+          return session.read(offset, data, size);
         } catch (IOException e) {
           LogUtils.w(
-              TAG,
-              "Stream read failed at offset "
-                  + offset
-                  + " for "
-                  + access.getFileName()
-                  + ": "
-                  + e.getMessage());
+              TAG, "Stream read failed at offset " + offset + ": " + e.getClass().getSimpleName());
           throw new ErrnoException("read", OsConstants.EIO, e);
         }
       }
@@ -196,7 +203,8 @@ public class MediaStreamProvider extends ContentProvider {
 
       @Override
       public void onRelease() {
-        LogUtils.d(TAG, "Player released stream " + access.getFileName());
+        LogUtils.d(TAG, "Player released stream");
+        session.releaseDescriptor();
       }
     };
   }
@@ -222,7 +230,7 @@ public class MediaStreamProvider extends ContentProvider {
   }
 
   @Nullable
-  private MediaStreamManager.StreamAccess resolve(@Nullable Uri uri) {
+  private MediaStreamManager.Session resolve(@Nullable Uri uri) {
     String token = tokenFromUri(uri);
     if (token == null) {
       return null;
