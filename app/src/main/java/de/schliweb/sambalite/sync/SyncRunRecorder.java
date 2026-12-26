@@ -167,6 +167,23 @@ public final class SyncRunRecorder {
     }
   }
 
+  /**
+   * Logs that the deletions of a mirror sync were not, or not all, carried out. The target then
+   * still holds files the source no longer has, which counts as one error, so that such a run is
+   * not reported as completed without errors.
+   */
+  public void mirrorIncomplete(@NonNull String direction, @NonNull String message) {
+    String path = "(mirror " + direction + ")";
+    addError(path, message, SyncErrorCategory.OTHER);
+    long now = System.currentTimeMillis();
+    if (runLog != null) {
+      runLog.append(now, SyncActionLog.Action.MIRROR_ABORTED, path, message);
+    }
+    if (sharedLog != null) {
+      sharedLog.log(SyncActionLog.Action.MIRROR_ABORTED, configName + " › " + path, message);
+    }
+  }
+
   /** The number of errors so far. */
   public int getErrorCount() {
     return errorCount;

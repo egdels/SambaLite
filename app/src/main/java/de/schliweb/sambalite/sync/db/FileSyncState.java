@@ -35,6 +35,14 @@ public class FileSyncState {
    */
   public static final long UPLOAD_PENDING = -2;
 
+  /**
+   * Value of {@link #localSize} and {@link #localLastModified} while a download to the local file
+   * is under way or has broken off: the local file is empty or incomplete and must not be taken for
+   * a version of its own. Without the mark, a file left behind when Android killed the app mid
+   * download carries the time of that moment and would pass for the newer version.
+   */
+  public static final long DOWNLOAD_PENDING = -3;
+
   @PrimaryKey(autoGenerate = true)
   public long id;
 

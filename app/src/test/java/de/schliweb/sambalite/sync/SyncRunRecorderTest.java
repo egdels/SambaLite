@@ -199,4 +199,17 @@ public class SyncRunRecorderTest {
     assertEquals("same (DB state)", entries.get(0).getDetail());
     assertEquals(SyncActionLog.Action.ERROR, entries.get(1).getAction());
   }
+
+  /** Deletions of a mirror sync that were not carried out must not leave the run "completed". */
+  @Test
+  public void mirrorDeletionsNotCarriedOut_countAsAnError() {
+    SyncRunRecorder recorder = new SyncRunRecorder(sharedLog, null, "c1", "Photos", null, 0);
+    recorder.log(SyncActionLog.Action.UPLOADED, "a.jpg");
+
+    recorder.mirrorIncomplete("LOCAL→REMOTE", "nothing deleted: 300 of 400 synced files are gone");
+
+    assertEquals(1, recorder.getErrorCount());
+    assertEquals(SyncRunResult.Status.COMPLETED_WITH_ERRORS, recorder.completedStatus(false));
+    assertEquals(1, recorder.getProcessedFiles());
+  }
 }

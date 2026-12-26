@@ -28,11 +28,13 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 import com.hierynomus.msdtyp.AccessMask;
 import com.hierynomus.msdtyp.FileTime;
+import com.hierynomus.mserref.NtStatus;
 import com.hierynomus.msfscc.FileAttributes;
 import com.hierynomus.msfscc.fileinformation.FileBasicInformation;
 import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2ShareAccess;
+import com.hierynomus.mssmb2.SMBApiException;
 import com.hierynomus.smbj.SMBClient;
 import com.hierynomus.smbj.SmbConfig;
 import com.hierynomus.smbj.auth.AuthenticationContext;
@@ -654,8 +656,16 @@ public class FolderSyncWorker extends Worker {
     // (fileExists + getRemoteFileLastModified + getRemoteFileSize) per file. This mirrors the
     // approach already used by syncRemoteToLocal and dramatically reduces SMB round-trips,
     // which dominate sync time on high-latency connections.
-    Map<String, FileIdBothDirectoryInformation> remoteMetadata =
-        listRemoteMetadata(share, remotePath);
+    // A server folder that cannot be listed must not look empty: every file would count as
+    // missing there and be uploaded again, over what the server has. Skip the folder.
+    NameIndex<FileIdBothDirectoryInformation> remoteMetadata;
+    try {
+      remoteMetadata = listRemoteMetadata(share, remotePath);
+    } catch (Exception e) {
+      LogUtils.e(TAG, "Error listing remote folder " + remotePath + ": " + e.getMessage());
+      recorder.folderSkipped(relPath, e);
+      return;
+    }
 
     for (LocalFolderListing.Entry localEntry : localEntries) {
       if (isStopped()) return;
@@ -675,12 +685,17 @@ public class FolderSyncWorker extends Worker {
         continue;
       }
 
-      String remoteFilePath = smbJoin(remotePath, name);
+      // The server's entry of this name, also when it is written in another case or Unicode
+      // form there. Its own spelling is used from here on, so that the file found is the file
+      // written, on every kind of server.
+      FileIdBothDirectoryInformation remoteEntry = remoteMetadata.find(name);
+      String remoteFilePath =
+          smbJoin(remotePath, remoteEntry != null ? remoteEntry.getFileName() : name);
 
       if (localEntry.isDirectory()) {
         // The listing of this folder already tells whether the subfolder exists on the server.
         // Asking the server again cost one request per path level for every subfolder (#40).
-        if (!isRemoteDirectory(remoteMetadata.get(name))) {
+        if (!isRemoteDirectory(remoteEntry)) {
           createRemoteSubdirectory(share, remoteFilePath);
         }
         String childRelPath = relPath.isEmpty() ? name : relPath + "/" + name;
@@ -689,10 +704,19 @@ public class FolderSyncWorker extends Worker {
         try {
           long localModified = localEntry.lastModified();
           long localSize = localEntry.length();
-          FileIdBothDirectoryInformation remoteInfo = remoteMetadata.get(name);
+          FileIdBothDirectoryInformation remoteInfo = remoteEntry;
           boolean remoteExists = remoteInfo != null;
 
           String fileRelPath = relPath.isEmpty() ? name : relPath + "/" + name;
+
+          FileSyncState storedState = syncStateStore.getRemoteState(rootUri, fileRelPath);
+          if (SyncStateComparator.downloadPending(storedState)) {
+            // The local file is what an interrupted download left behind: never send it to the
+            // server. The download phase fetches it again.
+            LogUtils.d(TAG, "Skipping upload (download was interrupted): " + name);
+            recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "download was interrupted");
+            continue;
+          }
 
           if (!remoteExists) {
             long remoteSize =
@@ -722,7 +746,6 @@ public class FolderSyncWorker extends Worker {
 
             // Compare each side with the last successful sync. This preserves the SAF timestamp
             // fallback without treating every same-size local file as unchanged.
-            var storedState = syncStateStore.getRemoteState(rootUri, fileRelPath);
             if (SyncStateComparator.uploadPending(storedState)) {
               // An earlier upload broke off and its truncated file could not be removed. It carries
               // the server's time of that moment and would otherwise pass for the newer version.
@@ -830,24 +853,36 @@ public class FolderSyncWorker extends Worker {
   }
 
   /**
-   * Lists a remote directory once and returns a map of file name to its metadata ({@link
-   * FileIdBothDirectoryInformation}), which already contains existence, size ({@code
-   * getEndOfFile()}) and timestamp ({@code getLastWriteTime()}). Returns an empty map if the
-   * directory does not exist yet or cannot be listed.
+   * Lists a remote directory once and returns its entries by name ({@link
+   * FileIdBothDirectoryInformation} already contains existence, size and timestamp). Empty if the
+   * directory does not exist yet.
+   *
+   * @throws SMBApiException or another runtime exception if the directory exists but cannot be
+   *     listed; the caller must then not take it for empty
    */
-  private Map<String, FileIdBothDirectoryInformation> listRemoteMetadata(
+  private NameIndex<FileIdBothDirectoryInformation> listRemoteMetadata(
       DiskShare share, String remotePath) {
-    Map<String, FileIdBothDirectoryInformation> result = new HashMap<>();
+    NameIndex<FileIdBothDirectoryInformation> result = new NameIndex<>();
     try {
       for (FileIdBothDirectoryInformation info : share.list(remotePath)) {
         String name = info.getFileName();
         if (".".equals(name) || "..".equals(name)) continue;
         result.put(name, info);
       }
-    } catch (Exception e) {
-      LogUtils.d(TAG, "Could not list remote directory " + remotePath + ": " + e.getMessage());
+    } catch (SMBApiException e) {
+      if (!isNotFound(e)) throw e;
+      LogUtils.d(TAG, "Remote directory does not exist yet: " + remotePath);
     }
     return result;
+  }
+
+  /** Whether the server answered that the path does not exist (as opposed to any other error). */
+  static boolean isNotFound(SMBApiException e) {
+    NtStatus status = e.getStatus();
+    return status == NtStatus.STATUS_OBJECT_NAME_NOT_FOUND
+        || status == NtStatus.STATUS_OBJECT_PATH_NOT_FOUND
+        || status == NtStatus.STATUS_NO_SUCH_FILE
+        || status == NtStatus.STATUS_NOT_FOUND;
   }
 
   /**
@@ -972,7 +1007,21 @@ public class FolderSyncWorker extends Worker {
               long localSize = localEntry.length();
 
               FileSyncState storedState = syncStateStore.getRemoteState(rootUri, fileRelPath);
-              if (twoWay && SyncStateComparator.uploadPending(storedState)) {
+              if (SyncStateComparator.downloadPending(storedState)) {
+                // What an interrupted download left behind: fetch the file again, whatever the
+                // sizes and times say
+                downloadFileOrDiscard(share, remoteFilePath, localFile, rootUri, fileRelPath);
+                recorder.log(SyncActionLog.Action.DOWNLOADED, fileRelPath);
+                syncStateStore.saveRemoteState(
+                    rootUri,
+                    fileRelPath,
+                    remoteFilePath,
+                    localFile.length(),
+                    localFile.lastModified(),
+                    remoteSize,
+                    remoteModified,
+                    false);
+              } else if (twoWay && SyncStateComparator.uploadPending(storedState)) {
                 // The server file is what an interrupted upload left behind: never put it over
                 // the local original. The upload phase of the next run replaces it.
                 LogUtils.d(TAG, "Skipping download (upload was interrupted): " + name);
@@ -1350,8 +1399,25 @@ public class FolderSyncWorker extends Worker {
       throws Exception {
     boolean[] writeStarted = {false};
     boolean isNew = localFile.length() == 0;
+    // From here on the local file is not a version of its own until the download is complete,
+    // also if the app is killed meanwhile. The caller replaces the mark with the real state.
+    Runnable markPending =
+        () ->
+            syncStateStore.saveRemoteState(
+                rootUri,
+                fileRelPath,
+                remotePath,
+                FileSyncState.DOWNLOAD_PENDING,
+                FileSyncState.DOWNLOAD_PENDING,
+                -1,
+                -1,
+                false);
+    if (isNew) {
+      // Just created and still empty: an empty file would pass for the newer version, too
+      markPending.run();
+    }
     try {
-      downloadFile(share, remotePath, localFile, writeStarted);
+      downloadFile(share, remotePath, localFile, writeStarted, markPending);
     } catch (Exception e) {
       if (writeStarted[0] || isNew) {
         discardIncompleteDownload(localFile, rootUri, fileRelPath, e);
@@ -1365,7 +1431,10 @@ public class FolderSyncWorker extends Worker {
     String name = localFile.getName();
     try {
       boolean deleted = localFile.delete();
-      syncStateStore.deleteState(rootUri, fileRelPath);
+      if (deleted) {
+        syncStateStore.deleteState(rootUri, fileRelPath);
+      }
+      // Otherwise the mark set before the download stays: the leftover is fetched again
       recorder.log(
           SyncActionLog.Action.DISCARDED,
           fileRelPath,
@@ -1388,9 +1457,14 @@ public class FolderSyncWorker extends Worker {
    *
    * @param writeStarted set to true as soon as the local file has been opened for writing (and
    *     thereby truncated)
+   * @param beforeWrite run right before the local file is opened for writing
    */
   private void downloadFile(
-      DiskShare share, String remotePath, DocumentFile localFile, boolean[] writeStarted)
+      DiskShare share,
+      String remotePath,
+      DocumentFile localFile,
+      boolean[] writeStarted,
+      Runnable beforeWrite)
       throws Exception {
     LogUtils.d(TAG, "Downloading: " + remotePath + " -> " + localFile.getName());
 
@@ -1419,6 +1493,7 @@ public class FolderSyncWorker extends Worker {
 
       long fileSize = remoteFile.getFileInformation().getStandardInformation().getEndOfFile();
 
+      beforeWrite.run();
       OutputStream rawOut =
           de.schliweb.sambalite.util.SafStreams.openForOverwrite(
               getApplicationContext().getContentResolver(), localFile.getUri());
@@ -2334,12 +2409,16 @@ public class FolderSyncWorker extends Worker {
   }
 
   private void logMirrorResult(String label, MirrorSweeper.Result result) {
-    if (result.skipped) {
+    if (result.skipped && isStopped()) {
+      // A stopped run is reported as stopped; the next one deletes
       LogUtils.i(TAG, "[MIRROR] " + label + " sweep skipped: " + result.reason);
       recorder.log(
           SyncActionLog.Action.MIRROR_ABORTED,
           "(mirror " + label + ")",
           "skipped: " + result.reason);
+    } else if (result.skipped) {
+      LogUtils.w(TAG, "[MIRROR] " + label + " sweep skipped: " + result.reason);
+      recorder.mirrorIncomplete(label, "nothing deleted: " + result.reason);
     } else if (result.aborted) {
       LogUtils.e(
           TAG,
@@ -2350,14 +2429,13 @@ public class FolderSyncWorker extends Worker {
               + " of "
               + result.tracked
               + " tracked entries would be deleted (threshold)");
-      recorder.log(
-          SyncActionLog.Action.MIRROR_ABORTED,
-          "(mirror " + label + ")",
-          "would delete "
+      recorder.mirrorIncomplete(
+          label,
+          "nothing deleted: "
               + result.candidates
               + " of "
               + result.tracked
-              + " tracked entries (threshold)");
+              + " synced files are gone from the source, too many to delete them unasked");
     } else {
       LogUtils.i(
           TAG,
@@ -2371,6 +2449,10 @@ public class FolderSyncWorker extends Worker {
               + result.deleted
               + " failed="
               + result.failed);
+      if (result.failed > 0) {
+        recorder.mirrorIncomplete(
+            label, result.failed + " of " + result.candidates + " files could not be deleted");
+      }
     }
   }
 

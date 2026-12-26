@@ -22,6 +22,11 @@ final class SyncStateComparator {
     return state != null && state.remoteSize == FileSyncState.UPLOAD_PENDING;
   }
 
+  /** A download to the local file began and did not finish, see {@link FileSyncState}. */
+  static boolean downloadPending(@Nullable FileSyncState state) {
+    return state != null && state.localSize == FileSyncState.DOWNLOAD_PENDING;
+  }
+
   static boolean hasLocalBaseline(@Nullable FileSyncState state) {
     return state != null && state.localSize >= 0 && state.localLastModified >= 0;
   }

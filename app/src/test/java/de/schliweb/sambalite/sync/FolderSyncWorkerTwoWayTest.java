@@ -174,6 +174,67 @@ public class FolderSyncWorkerTwoWayTest {
   }
 
   /**
+   * Android kills the app in the middle of a download: the local file is cut short and carries the
+   * time of that moment. It must not pass for a newer version and go up over the server's file.
+   */
+  @Test
+  public void aTruncatedFileLeftByAnInterruptedDownloadIsFetchedAgainNotUploaded()
+      throws Exception {
+    long hourAgo = System.currentTimeMillis() / 1000 - 3600;
+    serverFile("the full server version", hourAgo);
+    saveConnection();
+    saveConfig();
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+    File local = new File(FileFolderProvider.dir, "notes.txt");
+    assertEquals("the full server version", read(local));
+
+    // A new server version comes down, the app dies after a few bytes: what stays is the cut
+    // file with the time of now and the mark set before writing began
+    serverFile("the full new server version", hourAgo + 60);
+    Files.write(local.toPath(), "the fu".getBytes(StandardCharsets.UTF_8));
+    de.schliweb.sambalite.sync.db.SyncStateStore store =
+        new de.schliweb.sambalite.sync.db.SyncStateStore(context);
+    Executors.newSingleThreadExecutor()
+        .submit(
+            () ->
+                store.saveRemoteState(
+                    LOCAL_TREE.toString(),
+                    "notes.txt",
+                    "/docs/notes.txt",
+                    de.schliweb.sambalite.sync.db.FileSyncState.DOWNLOAD_PENDING,
+                    de.schliweb.sambalite.sync.db.FileSyncState.DOWNLOAD_PENDING,
+                    -1,
+                    -1,
+                    false))
+        .get();
+
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+
+    assertEquals("the full new server version", serverContent());
+    assertEquals("the full new server version", read(local));
+  }
+
+  /**
+   * The server spells the name in another case. The local file must find its counterpart: taken
+   * for missing on the server, it went up on every run, over a newer server version.
+   */
+  @Test
+  public void aFileTheServerSpellsInAnotherCaseIsComparedNotUploadedOverIt() throws Exception {
+    File local = new File(FileFolderProvider.dir, "NOTES.txt");
+    Files.write(local.toPath(), "older local version".getBytes(StandardCharsets.UTF_8));
+    assertTrue(local.setLastModified(System.currentTimeMillis() - 2 * 3_600_000L));
+    serverFile("newer server version", System.currentTimeMillis() / 1000 - 3600);
+    saveConnection();
+    saveConfig();
+
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+
+    assertEquals("newer server version", serverContent());
+    assertEquals("newer server version", read(local));
+    assertEquals(1, FileFolderProvider.dir.listFiles().length);
+  }
+
+  /**
    * #54: a WiFi-only sync caught up when WiFi is back counts as synced when the periodic run skipped
    * it, so that a daily sync is due again at the next day's run and not only the day after.
    */
