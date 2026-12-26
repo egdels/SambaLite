@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Folders with non-Latin names could show each other's content**: For up to five minutes, a folder could show the list of a neighbouring folder whose name has the same length in another script, for example 照片 and 文档 or Фото and Кино; the same for names that differ only in a special character, such as "My Docs" and "My_Docs". Each folder now has its own list.
 - **A slow folder could appear under the wrong name**: Whoever opened a folder that took long to load and went back before it was there could see its files listed under the folder they had gone to. A list that arrives late is now shown only if the folder is still open.
 
+### Security
+- **Passwords could be stored unencrypted after restoring a backup**: The saved connections are encrypted with a key that never leaves the device. They were nevertheless part of Android's backup. On a new or reset device the restored file could not be read; SambaLite then showed an empty list and stored every connection added afterwards without encryption, and that file went into the backup again. Connections are now left out of the backup and of device transfers. If saved connections cannot be decrypted, they are removed and SambaLite asks to set them up again or to import a connection file. If the device's key storage does not work at all, connections are kept only until the app is closed, and SambaLite says so. An unencrypted list from an earlier version is encrypted at the first start.
+- **The list of shares was fetched with a half-typed password**: In the connection dialog, SambaLite logged in to the server 1.5 seconds after every pause in typing to show the shares. Typing a password with pauses caused several failed logins in a row, which can make a NAS block the device or lock a domain account. The shares are now fetched when you leave the user name, password or domain field, not while you type in it.
+- **Editing and deleting a connection ask for authentication**: With "Protect access" on, opening a connection asked for the screen lock, but the edit dialog with the saved password and deleting a connection did not.
+- **Sharing to SambaLite accepts only content of other apps**: Another app could hand SambaLite a path to SambaLite's own files for upload, or a file name containing a path, so that the upload landed outside the chosen folder. Shared items are now limited to content provided by other apps, and file names are reduced to the plain name.
+
 ## [3.4.1] - 2026-12-24
 
 ### Fixed
