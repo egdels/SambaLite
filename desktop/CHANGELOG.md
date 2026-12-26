@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-26
 
 First release of the desktop app. It is the same product as the Android app, without shared code, and talks to SMB 2/3 servers directly, without mounting the share. It brings its own Java runtime; nothing else has to be installed.
 
