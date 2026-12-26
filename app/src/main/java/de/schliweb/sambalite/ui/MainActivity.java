@@ -1757,7 +1757,8 @@ public class MainActivity extends AppCompatActivity
                   LogUtils.d(
                       "MainActivity",
                       "Selected edit option for connection: " + connection.getName());
-                  showEditConnectionDialog(connection);
+                  // Shows and can change the saved credentials: same protection as opening
+                  runProtected(() -> showEditConnectionDialog(connection));
                   break;
                 case 1: // Test Connection
                   LogUtils.d(
@@ -1769,7 +1770,7 @@ public class MainActivity extends AppCompatActivity
                   LogUtils.d(
                       "MainActivity",
                       "Selected delete option for connection: " + connection.getName());
-                  confirmDeleteConnection(connection);
+                  runProtected(() -> confirmDeleteConnection(connection));
                   break;
               }
             })
