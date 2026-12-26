@@ -17,6 +17,7 @@ import static com.hierynomus.mserref.NtStatus.STATUS_OBJECT_PATH_NOT_FOUND;
 
 import com.hierynomus.msdtyp.AccessMask;
 import com.hierynomus.msfscc.FileAttributes;
+import com.hierynomus.msfscc.fileinformation.FileBasicInformation;
 import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2CreateOptions;
@@ -176,7 +177,11 @@ final class SmbTreeDeleter implements AutoCloseable {
           continue;
         }
         try {
-          deleteTree(paths.get(i));
+          if (isLink(paths.get(i))) {
+            deleteLink(paths.get(i));
+          } else {
+            deleteTree(paths.get(i));
+          }
         } catch (IOException | RuntimeException e) {
           results.set(i, e);
         }
@@ -240,6 +245,7 @@ final class SmbTreeDeleter implements AutoCloseable {
     // 1. Walk the tree level by level, listing all folders of a level concurrently
     List<List<String>> levels = new ArrayList<>();
     List<String> files = new ArrayList<>();
+    List<String> links = new ArrayList<>();
     List<String> current = Collections.singletonList(root);
     while (!current.isEmpty()) {
       if (levels.size() >= DEEPEST) {
@@ -255,30 +261,46 @@ final class SmbTreeDeleter implements AutoCloseable {
       for (Future<Listing> f : listings) {
         Listing l = await(f);
         files.addAll(l.files);
+        links.addAll(l.links);
         next.addAll(l.dirs);
       }
       current = next;
     }
 
+    // 1b. Remove links to folders without looking at what they point to
+    IOException linkError = runAll(links, this::deleteLink);
+    if (linkError != null) {
+      throw linkError;
+    }
+
     // 2. Delete all files concurrently; keep going on errors so as much as possible is removed
-    IOException firstError = runAll(files, false);
+    IOException firstError = runAll(files, p -> deleteEntry(p, false));
     if (firstError != null) {
       throw firstError;
     }
 
     // 3. Delete the folders, deepest level first
     for (int i = levels.size() - 1; i >= 0; i--) {
-      IOException error = runAll(levels.get(i), true);
+      IOException error = runAll(levels.get(i), p -> deleteEntry(p, true));
       if (error != null) {
         throw error;
       }
     }
   }
 
-  private IOException runAll(List<String> paths, boolean directories) throws InterruptedException {
+  private interface EntryAction {
+    void run(String path) throws IOException;
+  }
+
+  private IOException runAll(List<String> paths, EntryAction action) throws InterruptedException {
     List<Future<?>> futures = new ArrayList<>(paths.size());
     for (String p : paths) {
-      futures.add(pool.submit(() -> deleteEntry(p, directories)));
+      futures.add(
+          pool.submit(
+              () -> {
+                action.run(p);
+                return null;
+              }));
     }
     IOException first = null;
     for (Future<?> f : futures) {
@@ -289,6 +311,57 @@ final class SmbTreeDeleter implements AutoCloseable {
       }
     }
     return first;
+  }
+
+  /**
+   * Whether the folder at {@code path} is a link to another folder (a junction or a symbolic link
+   * on a Windows server). The server follows such a link in every listing, so walking "into" it
+   * would list, and delete, the content of the folder it points to.
+   */
+  private boolean isLink(String path) {
+    try (DiskEntry entry =
+        share.open(
+            path,
+            EnumSet.of(AccessMask.FILE_READ_ATTRIBUTES),
+            null,
+            SHARE_ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            EnumSet.of(SMB2CreateOptions.FILE_OPEN_REPARSE_POINT))) {
+      long attributes = entry.getFileInformation(FileBasicInformation.class).getFileAttributes();
+      return (attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.getValue()) != 0;
+    } catch (RuntimeException e) {
+      // Cannot tell: treat it as the folder it was until now
+      log("Could not read attributes of " + path + ": " + e.getMessage());
+      return false;
+    }
+  }
+
+  /**
+   * Removes a link to a folder, and only the link. None of the fallbacks of the other deletes are
+   * used here, since they open the path without {@code FILE_OPEN_REPARSE_POINT} and would act on
+   * the folder the link points to.
+   */
+  private void deleteLink(String path) throws IOException {
+    try (DiskEntry _ =
+        share.open(
+            path,
+            EnumSet.of(AccessMask.DELETE),
+            null,
+            SHARE_ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            EnumSet.of(
+                SMB2CreateOptions.FILE_OPEN_REPARSE_POINT,
+                SMB2CreateOptions.FILE_DELETE_ON_CLOSE))) {
+      entryDeleted();
+    } catch (SMBApiException e) {
+      long status = e.getStatusCode();
+      if (status == STATUS_DELETE_PENDING.getValue()
+          || status == STATUS_OBJECT_NAME_NOT_FOUND.getValue()
+          || status == STATUS_OBJECT_PATH_NOT_FOUND.getValue()) {
+        return;
+      }
+      throw new IOException("Failed to delete link " + path + ": " + e.getMessage(), e);
+    }
   }
 
   /** Deletes one entry inside a tree that is known to be a file or a folder. */
@@ -333,6 +406,8 @@ final class SmbTreeDeleter implements AutoCloseable {
             directory
                 ? SMB2CreateOptions.FILE_DIRECTORY_FILE
                 : SMB2CreateOptions.FILE_NON_DIRECTORY_FILE,
+            // a file that is a symbolic link is removed itself, not the file it points to
+            SMB2CreateOptions.FILE_OPEN_REPARSE_POINT,
             SMB2CreateOptions.FILE_DELETE_ON_CLOSE);
     EnumSet<FileAttributes> attributes =
         EnumSet.of(
@@ -382,6 +457,9 @@ final class SmbTreeDeleter implements AutoCloseable {
   private static final class Listing {
     final List<String> files = new ArrayList<>();
     final List<String> dirs = new ArrayList<>();
+
+    /** Links to folders: removed as they are, never listed. */
+    final List<String> links = new ArrayList<>();
   }
 
   private Listing list(String dir) throws IOException {
@@ -398,7 +476,13 @@ final class SmbTreeDeleter implements AutoCloseable {
       String child = dir + "\\" + name;
       boolean isDir =
           (info.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue()) != 0;
-      (isDir ? listing.dirs : listing.files).add(child);
+      boolean isLink =
+          (info.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.getValue()) != 0;
+      if (isDir && isLink) {
+        listing.links.add(child);
+      } else {
+        (isDir ? listing.dirs : listing.files).add(child);
+      }
     }
     return listing;
   }
