@@ -1526,9 +1526,13 @@ public class MainActivity extends AppCompatActivity
 
     serverEditText.addTextChangedListener(discoveryWatcher);
     portEditText.addTextChangedListener(discoveryWatcher);
-    usernameEditText.addTextChangedListener(discoveryWatcher);
-    passwordEditText.addTextChangedListener(discoveryWatcher);
-    domainEditText.addTextChangedListener(discoveryWatcher);
+    discoverSharesWhenCredentialsAreComplete(
+        handler,
+        pendingDiscovery,
+        triggerDiscovery,
+        usernameEditText,
+        passwordEditText,
+        domainEditText);
 
     // Get references to custom buttons
     Button btnSave = dialogView.findViewById(R.id.btn_save);
@@ -1543,6 +1547,8 @@ public class MainActivity extends AppCompatActivity
 
     // Prevent accidental dismissal by touching outside the dialog
     dialog.setCanceledOnTouchOutside(false);
+    // No login to the server after the dialog is gone
+    dialog.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
 
     // Show the dialog
     dialog.show();
@@ -1689,6 +1695,46 @@ public class MainActivity extends AppCompatActivity
           LogUtils.d("MainActivity", "Scan network button clicked");
           showNetworkScanDialog(serverEditText, portEditText, nameEditText);
         });
+  }
+
+  /**
+   * Starts the share discovery for the credential fields only when the user leaves one of them.
+   *
+   * <p>The discovery logs in to the server. Started after every pause in typing, it logged in with
+   * half-typed passwords: several failed logins in a row, enough for a NAS to block the device or
+   * for a domain to lock the account. While a credential is being typed, a discovery that is
+   * already waiting (started by the server or port field) is cancelled as well.
+   */
+  static void discoverSharesWhenCredentialsAreComplete(
+      android.os.Handler handler,
+      java.util.concurrent.atomic.AtomicReference<Runnable> pendingDiscovery,
+      Runnable triggerDiscovery,
+      android.widget.EditText... credentialFields) {
+    TextWatcher cancelPending =
+        new TextWatcher() {
+          @Override
+          public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+          @Override
+          public void onTextChanged(CharSequence s, int start, int before, int count) {
+            Runnable pending = pendingDiscovery.get();
+            if (pending != null) {
+              handler.removeCallbacks(pending);
+            }
+          }
+
+          @Override
+          public void afterTextChanged(Editable s) {}
+        };
+    for (android.widget.EditText field : credentialFields) {
+      field.addTextChangedListener(cancelPending);
+      field.setOnFocusChangeListener(
+          (v, hasFocus) -> {
+            if (!hasFocus) {
+              triggerDiscovery.run();
+            }
+          });
+    }
   }
 
   /** Shows a dialog with options for a connection. */
@@ -1964,9 +2010,13 @@ public class MainActivity extends AppCompatActivity
 
     serverEditText.addTextChangedListener(discoveryWatcher);
     portEditText.addTextChangedListener(discoveryWatcher);
-    usernameEditText.addTextChangedListener(discoveryWatcher);
-    passwordEditText.addTextChangedListener(discoveryWatcher);
-    domainEditText.addTextChangedListener(discoveryWatcher);
+    discoverSharesWhenCredentialsAreComplete(
+        handler,
+        pendingDiscovery,
+        triggerDiscovery,
+        usernameEditText,
+        passwordEditText,
+        domainEditText);
 
     // Pre-populate fields with existing connection data
     nameEditText.setText(connection.getName());
@@ -1995,6 +2045,8 @@ public class MainActivity extends AppCompatActivity
 
     // Prevent accidental dismissal by touching outside the dialog
     dialog.setCanceledOnTouchOutside(false);
+    // No login to the server after the dialog is gone
+    dialog.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
 
     // Show the dialog
     dialog.show();
