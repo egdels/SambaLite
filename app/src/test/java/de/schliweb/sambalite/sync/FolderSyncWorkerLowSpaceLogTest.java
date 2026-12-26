@@ -10,6 +10,7 @@
 package de.schliweb.sambalite.sync;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -91,6 +92,25 @@ public class FolderSyncWorkerLowSpaceLogTest {
     // The second config is attempted; it fails only because the test has no SAF provider, so its
     // local folder counts as missing
     assertTrue(entries.get(1), entries.get(1).contains("✗ Error: Hoerspiele - local folder missing"));
+  }
+
+  /** A full device is just when its files should get to the server. */
+  @Test
+  public void doWork_fullVolume_doesNotHoldBackASyncThatOnlyUploads() throws Exception {
+    File card = fullCard();
+    saveConnection();
+    saveConfig("config1", "Musik", Uri.fromFile(card), 0);
+    SyncRepository repository = new SyncRepository(context);
+    SyncConfig config = repository.getAllSyncConfigs().get(0);
+    config.setDirection(SyncDirection.LOCAL_TO_REMOTE);
+    repository.saveSyncConfig(config);
+
+    runWorker("config1");
+
+    // The run gets past the space check; what stops it here is the test's missing server
+    List<String> entries = actionLog.getEntries();
+    assertFalse(entries.toString(), entries.toString().contains("low disk space"));
+    assertFalse(entries.toString(), entries.isEmpty());
   }
 
   /** Registers app and shared storage with 512 MB free and returns a card with 3 MB free. */

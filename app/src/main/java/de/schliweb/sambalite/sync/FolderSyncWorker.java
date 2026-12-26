@@ -422,7 +422,9 @@ public class FolderSyncWorker extends Worker {
 
       // Check the disk space of this config's volume. A full SD card must not hold back syncs
       // onto other volumes, so only this config is skipped.
-      if (!hasEnoughDiskSpace(config)) {
+      // A sync that only uploads writes nothing to the local folder, and a full device is just
+      // when its files should get to the server
+      if (config.getDirection() != SyncDirection.LOCAL_TO_REMOTE && !hasEnoughDiskSpace(config)) {
         LogUtils.e(
             TAG, "Insufficient disk space \u2013 skipping sync for config: " + config.getId());
         String detail = logLowSpaceAbort(config, "sync not started");
