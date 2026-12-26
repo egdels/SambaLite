@@ -202,7 +202,7 @@ public class MediaStreamProviderTest {
   }
 
   @Test
-  public void openFile_readSuccessPathOpensDescriptorAndReleaseStartsGracePeriod()
+  public void openFile_readSuccessPathOpensDescriptorAndReleaseKeepsTokenValid()
       throws Exception {
     Context context = ApplicationProvider.getApplicationContext();
     Prepared prepared = prepareStream(context);
@@ -219,10 +219,15 @@ public class MediaStreamProviderTest {
       assertNotNull(prepared.manager.getStream(token));
 
       provider.lastCallback.onRelease();
-      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
-      assertNotNull("Still inside the grace period", prepared.manager.getStream(token));
-      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-      assertNull("Active stream is gone after the grace period", manager.getStream(token));
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+      assertNotNull(
+          "Token stays valid after the SMB handle is released", prepared.manager.getStream(token));
+
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(4));
+      assertNotNull("Still inside the session idle timeout", prepared.manager.getStream(token));
+
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45));
+      assertNull("Active stream is gone after the session idle timeout", manager.getStream(token));
     }
   }
 
@@ -241,8 +246,13 @@ public class MediaStreamProviderTest {
     }
 
     String token = MediaStreamProvider.tokenFromUri(prepared.uri);
+    MediaStreamManager.Session session = manager.getStream(token);
+    assertNotNull(session);
+    assertEquals("Failed open must not leak a descriptor count", 0, session.openDescriptors);
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
-    assertNull("Failed open must not leak a descriptor count", manager.getStream(token));
+    assertNotNull("Token stays valid after the failed open", manager.getStream(token));
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5));
+    assertNull(manager.getStream(token));
   }
 
   @Test

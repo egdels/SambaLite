@@ -52,8 +52,11 @@ public class MediaStreamManager {
 
   static final long IDLE_CHECK_INTERVAL_MS = 30 * 1000L;
 
-  /** How long a stream without open descriptors stays available for the player to reopen it. */
-  static final long GRACE_PERIOD_MS = 30 * 1000L;
+  /** How long after the last descriptor closes the SMB handle is released. */
+  static final long HANDLE_RELEASE_GRACE_MS = 30 * 1000L;
+
+  /** How long the content URI stays valid without an open descriptor. */
+  static final long SESSION_IDLE_TIMEOUT_MS = 5 * 60 * 1000L;
 
   /** Callback for the asynchronous start. Called on the main thread. */
   public interface StartCallback {
@@ -235,7 +238,8 @@ public class MediaStreamManager {
         activeSession = null;
       }
     }
-    mainHandler.removeCallbacks(session.graceTask);
+    mainHandler.removeCallbacks(session.handleReleaseTask);
+    mainHandler.removeCallbacks(session.sessionExpiryTask);
     mainHandler.removeCallbacks(session.idleCheck);
     Runnable close =
         () -> {
@@ -250,11 +254,6 @@ public class MediaStreamManager {
     } else if (!execute(close)) {
       close.run();
     }
-  }
-
-  void scheduleGrace(Session session) {
-    mainHandler.removeCallbacks(session.graceTask);
-    mainHandler.postDelayed(session.graceTask, GRACE_PERIOD_MS);
   }
 
   boolean execute(Runnable task) {
@@ -290,7 +289,8 @@ public class MediaStreamManager {
     final Uri uri;
     final AtomicLong lastActivity = new AtomicLong(SystemClock.uptimeMillis());
     final Runnable idleCheck = this::checkIdle;
-    final Runnable graceTask = this::onGraceExpired;
+    final Runnable handleReleaseTask = this::onHandleReleaseExpired;
+    final Runnable sessionExpiryTask = this::onSessionExpired;
 
     int openDescriptors;
     boolean closed;
@@ -346,13 +346,15 @@ public class MediaStreamManager {
         }
         openDescriptors++;
         handleReleased = false;
+        touch();
       }
-      mainHandler.removeCallbacks(graceTask);
+      mainHandler.removeCallbacks(handleReleaseTask);
+      mainHandler.removeCallbacks(sessionExpiryTask);
       return true;
     }
 
     void releaseDescriptor() {
-      boolean startGrace = false;
+      boolean scheduleTimers = false;
       synchronized (lock) {
         if (closed) {
           return;
@@ -360,16 +362,36 @@ public class MediaStreamManager {
         if (openDescriptors > 0) {
           openDescriptors--;
         }
-        startGrace = openDescriptors == 0;
+        scheduleTimers = openDescriptors == 0;
       }
-      if (startGrace) {
-        scheduleGrace(this);
+      if (scheduleTimers) {
+        scheduleNoDescriptorTimers();
       }
     }
 
     void scheduleWatchers() {
       mainHandler.postDelayed(idleCheck, IDLE_CHECK_INTERVAL_MS);
-      scheduleGrace(this);
+      scheduleNoDescriptorTimers();
+    }
+
+    private void scheduleNoDescriptorTimers() {
+      mainHandler.removeCallbacks(handleReleaseTask);
+      mainHandler.removeCallbacks(sessionExpiryTask);
+      mainHandler.postDelayed(handleReleaseTask, HANDLE_RELEASE_GRACE_MS);
+      mainHandler.postDelayed(sessionExpiryTask, SESSION_IDLE_TIMEOUT_MS);
+    }
+
+    private void onHandleReleaseExpired() {
+      boolean releaseHandle = false;
+      synchronized (lock) {
+        if (!closed && openDescriptors == 0 && !handleReleased) {
+          handleReleased = true;
+          releaseHandle = true;
+        }
+      }
+      if (releaseHandle) {
+        releaseHandle();
+      }
     }
 
     private void checkIdle() {
@@ -387,24 +409,27 @@ public class MediaStreamManager {
         mainHandler.postDelayed(idleCheck, IDLE_CHECK_INTERVAL_MS);
       }
       if (releaseHandle) {
-        execute(
-            () -> {
-              synchronized (lock) {
-                if (closed) {
-                  return;
-                }
-              }
-              try {
-                stream.releaseHandle();
-              } catch (Throwable t) {
-                LogUtils.w(
-                    TAG, "Error releasing SMB stream handle: " + t.getClass().getSimpleName());
-              }
-            });
+        releaseHandle();
       }
     }
 
-    private void onGraceExpired() {
+    private void releaseHandle() {
+      execute(
+          () -> {
+            synchronized (lock) {
+              if (closed) {
+                return;
+              }
+            }
+            try {
+              stream.releaseHandle();
+            } catch (Throwable t) {
+              LogUtils.w(TAG, "Error releasing SMB stream handle: " + t.getClass().getSimpleName());
+            }
+          });
+    }
+
+    private void onSessionExpired() {
       boolean closeNow;
       synchronized (lock) {
         closeNow = !closed && openDescriptors == 0;

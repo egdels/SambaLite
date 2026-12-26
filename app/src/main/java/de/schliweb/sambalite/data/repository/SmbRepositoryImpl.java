@@ -1260,15 +1260,14 @@ public class SmbRepositoryImpl implements SmbRepository {
   /** A read-only SMB file handle that keeps its cached share busy until it is closed. */
   private final class SmbFileStreamImpl implements SmbFileStream {
     private final SmbConnection connection;
-    private final String connectionId;
+    final String connectionId;
     private final String filePath;
-    private final ReentrantLock stateLock = new ReentrantLock();
-    private final AtomicBoolean readInProgress = new AtomicBoolean(false);
+    private final Object stateLock = new Object();
 
     private volatile boolean closed;
     private volatile long size;
-    private CachedShare cachedShare;
-    private File remoteFile;
+    private StreamHandle activeHandle;
+    private ReadAttempt activeRead;
 
     SmbFileStreamImpl(SmbConnection connection, String connectionId, String filePath) {
       this.connection = connection;
@@ -1303,28 +1302,44 @@ public class SmbRepositoryImpl implements SmbRepository {
         return 0;
       }
       int toRead = (int) Math.min((long) length, available);
-      if (!readInProgress.compareAndSet(false, true)) {
-        throw new IOException("A previous stream read did not finish in time");
+
+      ReadAttempt attempt = new ReadAttempt();
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+        if (activeRead != null) {
+          throw new IOException("A previous stream read did not finish in time");
+        }
+        activeRead = attempt;
       }
+
       long deadlineNanos =
           System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STREAM_READ_DEADLINE_MS);
+      // The worker reads into its own buffer: when a read times out, the framework may already
+      // reuse the callback buffer for another request before the stuck worker returns.
+      byte[] scratch = new byte[toRead];
       Future<Integer> future;
       try {
         future =
             STREAM_READ_EXECUTOR.submit(
-                () -> readWithinDeadline(offset, buffer, toRead, deadlineNanos));
+                () -> readWithinDeadline(attempt, offset, scratch, toRead, deadlineNanos));
       } catch (RuntimeException e) {
-        readInProgress.set(false);
+        finishAttempt(attempt);
         throw new IOException("Could not start SMB stream read", e);
       }
       try {
-        return future.get(STREAM_READ_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        int count = future.get(STREAM_READ_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        System.arraycopy(scratch, 0, buffer, 0, count);
+        return count;
       } catch (TimeoutException e) {
         future.cancel(false);
+        abandonAttempt(attempt);
         throw new IOException("SMB stream read timed out", e);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         future.cancel(false);
+        abandonAttempt(attempt);
         throw new IOException("SMB stream read interrupted", e);
       } catch (ExecutionException e) {
         Throwable cause = e.getCause();
@@ -1335,92 +1350,132 @@ public class SmbRepositoryImpl implements SmbRepository {
       }
     }
 
-    private int readWithinDeadline(long offset, byte[] buffer, int toRead, long deadlineNanos)
+    private int readWithinDeadline(
+        ReadAttempt attempt, long offset, byte[] scratch, int toRead, long deadlineNanos)
         throws IOException {
+      Exception lastException = null;
       try {
-        Exception lastException = null;
-        for (int attempt = 1; attempt <= MAX_STREAM_READ_ATTEMPTS; attempt++) {
-          if (closed) {
-            throw new IOException("Stream is closed");
+        int failures = 0;
+        while (failures < MAX_STREAM_READ_ATTEMPTS) {
+          synchronized (stateLock) {
+            if (closed) {
+              throw new IOException("Stream is closed");
+            }
+            if (attempt.abandoned) {
+              throw new IOException("Stream read abandoned");
+            }
           }
           if (System.nanoTime() - deadlineNanos >= 0) {
             break;
           }
-          stateLock.lock();
           try {
-            if (closed) {
-              throw new IOException("Stream is closed");
+            StreamHandle handle = obtainHandle(attempt);
+            int read = readFromHandle(attempt, handle, offset, scratch, toRead);
+            return Math.max(0, read);
+          } catch (HandleDetachedException e) {
+            // The idle watcher released the SMB handle just before this read; reopen it.
+          } catch (StreamClosedException e) {
+            throw new IOException("Stream is closed", e);
+          } catch (StreamAbandonedException e) {
+            throw new IOException("Stream read abandoned", e);
+          } catch (Exception e) {
+            boolean closedNow;
+            boolean abandonedNow;
+            synchronized (stateLock) {
+              closedNow = closed;
+              abandonedNow = attempt.abandoned;
             }
-            int read;
-            try {
-              ensureOpenLocked();
-              read = remoteFile.read(buffer, offset, 0, toRead);
-            } catch (Exception e) {
-              lastException = e;
-              boolean rejected = leavesSessionUsable(e);
-              dropHandleLocked(!rejected);
-              LogUtils.w(
-                  "SmbRepositoryImpl",
-                  "Stream read failed (attempt "
-                      + attempt
-                      + "/"
-                      + MAX_STREAM_READ_ATTEMPTS
-                      + ") at offset "
-                      + offset
-                      + ": "
-                      + e.getClass().getSimpleName());
-              if (closed || rejected || attempt >= MAX_STREAM_READ_ATTEMPTS) {
-                break;
+            if (abandonedNow) {
+              throw new IOException("Stream read abandoned", e);
+            }
+            if (closedNow) {
+              throw new IOException("Stream is closed", e);
+            }
+            failures++;
+            lastException = e;
+            boolean rejected = leavesSessionUsable(e);
+            LogUtils.w(
+                "SmbRepositoryImpl",
+                "Stream read failed (attempt "
+                    + failures
+                    + "/"
+                    + MAX_STREAM_READ_ATTEMPTS
+                    + ") at offset "
+                    + offset
+                    + ": "
+                    + e.getClass().getSimpleName());
+            if (rejected || failures >= MAX_STREAM_READ_ATTEMPTS) {
+              break;
+            }
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0) {
+              break;
+            }
+            long sleepMs = Math.min(300L * failures, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+            if (sleepMs > 0) {
+              try {
+                Thread.sleep(sleepMs);
+              } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Stream read interrupted", ie);
               }
-              read = -1;
-            }
-            if (read >= 0) {
-              if (closed) {
-                dropHandleLocked(false);
-                throw new IOException("Stream is closed");
-              }
-              return Math.max(0, read);
-            }
-          } finally {
-            stateLock.unlock();
-          }
-          long remainingNanos = deadlineNanos - System.nanoTime();
-          if (remainingNanos <= 0) {
-            break;
-          }
-          long sleepMs = Math.min(300L * attempt, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
-          if (sleepMs > 0) {
-            try {
-              Thread.sleep(sleepMs);
-            } catch (InterruptedException ie) {
-              Thread.currentThread().interrupt();
-              throw new IOException("Stream read interrupted", ie);
             }
           }
         }
         throw new IOException("Failed to read SMB stream", lastException);
       } finally {
-        readInProgress.set(false);
+        finishAttempt(attempt);
       }
     }
 
-    void ensureOpen() throws Exception {
-      stateLock.lock();
-      try {
-        ensureOpenLocked();
-      } finally {
-        stateLock.unlock();
+    private void finishAttempt(ReadAttempt attempt) {
+      synchronized (stateLock) {
+        attempt.handle = null;
+        if (activeRead == attempt) {
+          activeRead = null;
+        }
       }
     }
 
-    private void ensureOpenLocked() throws Exception {
-      if (remoteFile != null) {
-        return;
+    private void abandonAttempt(ReadAttempt attempt) {
+      StreamHandle handle;
+      synchronized (stateLock) {
+        attempt.abandoned = true;
+        boolean workerStillRunning = activeRead == attempt;
+        if (workerStillRunning) {
+          activeRead = null;
+        }
+        handle = attempt.handle;
+        attempt.handle = null;
+        if (handle != null) {
+          detachHandleLocked(handle);
+        }
       }
+      if (handle != null) {
+        retireCachedShare(connectionId, handle.cached);
+        cleanupIfIdle(handle, true);
+      }
+    }
+
+    private StreamHandle obtainHandle(ReadAttempt attempt) throws Exception {
+      synchronized (stateLock) {
+        if (closed) {
+          throw new StreamClosedException();
+        }
+        if (attempt.abandoned) {
+          throw new StreamAbandonedException();
+        }
+        if (activeHandle != null) {
+          attempt.handle = activeHandle;
+          return activeHandle;
+        }
+      }
+
       CachedShare cached = getOrCreateShare(connection);
       cached.activeOperations.incrementAndGet();
+      File file;
       try {
-        File file =
+        file =
             cached.share.openFile(
                 filePath,
                 EnumSet.of(AccessMask.GENERIC_READ),
@@ -1428,38 +1483,275 @@ public class SmbRepositoryImpl implements SmbRepository {
                 SMB2ShareAccess.ALL,
                 SMB2CreateDisposition.FILE_OPEN,
                 null);
-        cachedShare = cached;
-        remoteFile = file;
       } catch (Exception e) {
-        if (!leavesSessionUsable(e)) {
+        boolean abandoned;
+        synchronized (stateLock) {
+          abandoned = attempt.abandoned;
+        }
+        if (!leavesSessionUsable(e) || abandoned) {
           retireCachedShare(connectionId, cached);
         }
         releaseCachedShare(cached);
         throw e;
       }
+
+      StreamHandle opened = new StreamHandle(file, cached);
+      boolean keep = false;
+      boolean retireDiscard = false;
+      StreamHandle existing = null;
+      synchronized (stateLock) {
+        if (closed) {
+          // Closing; discard the newly opened handle.
+        } else if (attempt.abandoned) {
+          retireDiscard = true;
+        } else if (activeHandle != null) {
+          existing = activeHandle;
+          attempt.handle = existing;
+        } else {
+          activeHandle = opened;
+          attempt.handle = opened;
+          keep = true;
+        }
+      }
+      if (!keep) {
+        opened.cleanup(retireDiscard);
+        if (existing != null) {
+          return existing;
+        }
+        if (closed) {
+          throw new StreamClosedException();
+        }
+        throw new StreamAbandonedException();
+      }
+      return opened;
     }
 
-    void readInitialSize() throws Exception {
-      stateLock.lock();
+    private int readFromHandle(
+        ReadAttempt attempt, StreamHandle handle, long offset, byte[] scratch, int toRead)
+        throws Exception {
+      boolean cleanup = false;
+      boolean retire = false;
+      handle.ioLock.lock();
       try {
-        if (remoteFile == null) {
-          throw new IOException("Stream is not open");
+        boolean streamClosed = false;
+        boolean streamAbandoned = false;
+        boolean handleDetached = false;
+        synchronized (stateLock) {
+          if (closed) {
+            detachHandleLocked(handle);
+            streamClosed = true;
+            cleanup = true;
+          } else if (attempt.abandoned) {
+            detachHandleLocked(handle);
+            streamAbandoned = true;
+            cleanup = true;
+            retire = true;
+          } else if (handle.detached) {
+            handleDetached = true;
+            cleanup = true;
+          }
         }
-        size = remoteFile.getFileInformation().getStandardInformation().getEndOfFile();
-      } catch (Exception e) {
-        dropHandleLocked(!leavesSessionUsable(e));
-        throw e;
+        if (streamClosed) {
+          throw new StreamClosedException();
+        }
+        if (streamAbandoned) {
+          throw new StreamAbandonedException();
+        }
+        if (handleDetached) {
+          throw new HandleDetachedException();
+        }
+
+        int read;
+        try {
+          read = handle.file.read(scratch, offset, 0, toRead);
+        } catch (Exception e) {
+          boolean retireError;
+          synchronized (stateLock) {
+            detachHandleLocked(handle);
+            retireError = !leavesSessionUsable(e) || attempt.abandoned;
+          }
+          cleanup = true;
+          retire = retireError;
+          throw e;
+        }
+
+        boolean closedAfterRead;
+        boolean abandonedAfterRead;
+        synchronized (stateLock) {
+          closedAfterRead = closed;
+          abandonedAfterRead = attempt.abandoned;
+          if (abandonedAfterRead) {
+            detachHandleLocked(handle);
+            cleanup = true;
+            retire = true;
+          } else if (closedAfterRead) {
+            detachHandleLocked(handle);
+            cleanup = true;
+          } else if (handle.detached) {
+            cleanup = true;
+          }
+        }
+        if (abandonedAfterRead) {
+          throw new StreamAbandonedException();
+        }
+        if (closedAfterRead) {
+          throw new StreamClosedException();
+        }
+        return read;
       } finally {
-        stateLock.unlock();
+        handle.ioLock.unlock();
+        if (cleanup) {
+          handle.cleanup(retire);
+          synchronized (stateLock) {
+            if (attempt.handle == handle) {
+              attempt.handle = null;
+            }
+          }
+        }
       }
     }
 
-    private void dropHandleLocked(boolean retireShare) {
-      File file = remoteFile;
-      remoteFile = null;
-      CachedShare cached = cachedShare;
-      cachedShare = null;
-      if (file != null) {
+    void ensureOpen() throws Exception {
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+      }
+      ReadAttempt attempt = new ReadAttempt();
+      StreamHandle handle = obtainHandle(attempt);
+      synchronized (stateLock) {
+        if (attempt.handle == handle) {
+          attempt.handle = null;
+        }
+      }
+    }
+
+    void readInitialSize() throws Exception {
+      StreamHandle handle;
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+        handle = activeHandle;
+      }
+      if (handle == null) {
+        throw new IOException("Stream is not open");
+      }
+      boolean cleanup = false;
+      boolean retire = false;
+      handle.ioLock.lock();
+      try {
+        synchronized (stateLock) {
+          if (closed || handle.detached) {
+            detachHandleLocked(handle);
+            cleanup = true;
+            if (closed) {
+              throw new IOException("Stream is closed");
+            }
+            throw new IOException("Stream handle was released");
+          }
+        }
+        try {
+          size = handle.file.getFileInformation().getStandardInformation().getEndOfFile();
+        } catch (Exception e) {
+          synchronized (stateLock) {
+            detachHandleLocked(handle);
+            retire = !leavesSessionUsable(e);
+          }
+          cleanup = true;
+          throw e;
+        }
+      } finally {
+        handle.ioLock.unlock();
+        if (cleanup) {
+          handle.cleanup(retire);
+        }
+      }
+    }
+
+    private void detachHandleLocked(StreamHandle handle) {
+      if (activeHandle == handle) {
+        activeHandle = null;
+      }
+      handle.detached = true;
+    }
+
+    private void cleanupIfIdle(StreamHandle handle, boolean retire) {
+      if (handle.ioLock.tryLock()) {
+        try {
+          handle.cleanup(retire);
+        } finally {
+          handle.ioLock.unlock();
+        }
+      }
+    }
+
+    @Override
+    public void releaseHandle() {
+      StreamHandle toDrop;
+      synchronized (stateLock) {
+        if (closed) {
+          return;
+        }
+        toDrop = activeHandle;
+        if (toDrop != null) {
+          detachHandleLocked(toDrop);
+        }
+      }
+      if (toDrop != null) {
+        cleanupIfIdle(toDrop, false);
+      }
+    }
+
+    @Override
+    public void close() {
+      StreamHandle toDrop;
+      synchronized (stateLock) {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        toDrop = activeHandle;
+        if (toDrop != null) {
+          detachHandleLocked(toDrop);
+        }
+      }
+      if (toDrop != null) {
+        cleanupIfIdle(toDrop, false);
+      }
+    }
+
+    static final class ReadAttempt {
+      StreamHandle handle;
+      boolean abandoned;
+    }
+
+    private final class StreamHandle {
+      final File file;
+      final CachedShare cached;
+      final ReentrantLock ioLock = new ReentrantLock();
+      boolean detached;
+      private boolean cleaned;
+      private boolean retired;
+      private boolean retireRequested;
+
+      StreamHandle(File file, CachedShare cached) {
+        this.file = file;
+        this.cached = cached;
+      }
+
+      synchronized void cleanup(boolean retire) {
+        if (retire) {
+          retireRequested = true;
+        }
+        if (cleaned) {
+          if (retireRequested && !retired) {
+            retired = true;
+            retireCachedShare(connectionId, cached);
+          }
+          return;
+        }
+        cleaned = true;
         try {
           file.close();
         } catch (Exception e) {
@@ -1467,46 +1759,20 @@ public class SmbRepositoryImpl implements SmbRepository {
               "SmbRepositoryImpl",
               "Error closing stream file handle: " + e.getClass().getSimpleName());
         }
-      }
-      if (cached != null) {
-        if (retireShare) {
+        if (retireRequested) {
+          retired = true;
           retireCachedShare(connectionId, cached);
         }
         releaseCachedShare(cached);
       }
     }
-
-    @Override
-    public void releaseHandle() {
-      if (closed) {
-        return;
-      }
-      if (stateLock.tryLock()) {
-        try {
-          if (!closed) {
-            dropHandleLocked(false);
-          }
-        } finally {
-          stateLock.unlock();
-        }
-      }
-    }
-
-    @Override
-    public void close() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      if (stateLock.tryLock()) {
-        try {
-          dropHandleLocked(false);
-        } finally {
-          stateLock.unlock();
-        }
-      }
-    }
   }
+
+  static final class StreamClosedException extends Exception {}
+
+  static final class StreamAbandonedException extends Exception {}
+
+  static final class HandleDetachedException extends Exception {}
 
   @Override
   public void downloadFile(

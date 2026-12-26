@@ -274,17 +274,22 @@ public class MediaStreamManagerTest {
     assertNotNull(manager.getStream(token));
 
     session.releaseDescriptor();
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
     assertNotNull(manager.getStream(token));
     assertFalse(fakeStream.closed.get());
 
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(4));
+    assertNotNull("Token stays valid for the session idle timeout", manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45));
     assertNull(manager.getStream(token));
     assertTrue(fakeStream.closed.get());
   }
 
   @Test
-  public void streamWithoutDescriptor_closesAfterGracePeriod() throws Exception {
+  public void streamWithoutDescriptor_releasesHandleAfter30sAndKeepsTokenForFiveMinutes()
+      throws Exception {
     SmbRepository repository = mock(SmbRepository.class);
     FakeSmbFileStream fakeStream = new FakeSmbFileStream(CONTENT);
     when(repository.openFileStream(any(), anyString())).thenReturn(fakeStream);
@@ -295,11 +300,86 @@ public class MediaStreamManagerTest {
     assertNotNull(manager.getStream(token));
 
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+    assertEquals(0, fakeStream.releaseHandleCount.get());
     assertNotNull(manager.getStream(token));
     assertFalse(fakeStream.closed.get());
 
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    assertEquals(1, fakeStream.releaseHandleCount.get());
+    assertNotNull("Token stays valid although the SMB handle was released", manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(4));
+    assertNotNull(manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45));
     assertNull(manager.getStream(token));
     assertTrue(fakeStream.closed.get());
+  }
+
+  @Test
+  public void tokenStaysValidThroughPlayerStartupAndReopenDelay() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    FakeSmbFileStream fakeStream = new FakeSmbFileStream(CONTENT);
+    when(repository.openFileStream(any(), anyString())).thenReturn(fakeStream);
+    MediaStreamManager manager = directManager(repository);
+
+    Result result = startAndWait(manager, connection());
+    String token = MediaStreamProvider.tokenFromUri(result.uri);
+    MediaStreamManager.Session session = manager.getStream(token);
+    assertNotNull(session);
+
+    // The player may sit in its setup screens or the chooser for minutes before opening.
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(90));
+    assertEquals(1, fakeStream.releaseHandleCount.get());
+    assertNotNull(manager.getStream(token));
+    assertTrue(session.openDescriptor());
+
+    byte[] buffer = new byte[4];
+    assertEquals(4, session.read(0, buffer, 4));
+    assertArrayEquals("0123".getBytes(StandardCharsets.UTF_8), buffer);
+    session.releaseDescriptor();
+
+    // The player can close the descriptor and open the same URI again after more than 30 s.
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+    assertNotNull(manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+    assertTrue(session.openDescriptor());
+    session.releaseDescriptor();
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+    assertNotNull(manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5));
+    assertNull(manager.getStream(token));
+    assertTrue(fakeStream.closed.get());
+  }
+
+  @Test
+  public void descriptorRelease_schedulesHandleReleaseAfter30s() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    FakeSmbFileStream fakeStream = new FakeSmbFileStream(CONTENT);
+    when(repository.openFileStream(any(), anyString())).thenReturn(fakeStream);
+    MediaStreamManager manager = directManager(repository);
+
+    Result result = startAndWait(manager, connection());
+    String token = MediaStreamProvider.tokenFromUri(result.uri);
+    MediaStreamManager.Session session = manager.getStream(token);
+    assertNotNull(session);
+    assertTrue(session.openDescriptor());
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+    assertEquals(0, fakeStream.releaseHandleCount.get());
+
+    session.releaseDescriptor();
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+    assertEquals(0, fakeStream.releaseHandleCount.get());
+    assertNotNull(manager.getStream(token));
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    assertEquals(1, fakeStream.releaseHandleCount.get());
+    assertNotNull(manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
   }
 }
