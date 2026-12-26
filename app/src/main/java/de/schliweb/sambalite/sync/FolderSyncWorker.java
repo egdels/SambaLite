@@ -695,7 +695,15 @@ public class FolderSyncWorker extends Worker {
           String fileRelPath = relPath.isEmpty() ? name : relPath + "/" + name;
 
           if (!remoteExists) {
-            long remoteSize = uploadFile(share, localFile, remoteFilePath, localModified);
+            long remoteSize =
+                uploadFileOrDiscard(
+                    share,
+                    localFile,
+                    remoteFilePath,
+                    localModified,
+                    localSize,
+                    rootUri,
+                    fileRelPath);
             recorder.log(SyncActionLog.Action.UPLOADED, fileRelPath);
             // After upload the remote lastWriteTime is set to the local file's lastModified
             // (see uploadFile), so no extra round-trips are needed to read it back.
@@ -715,7 +723,29 @@ public class FolderSyncWorker extends Worker {
             // Compare each side with the last successful sync. This preserves the SAF timestamp
             // fallback without treating every same-size local file as unchanged.
             var storedState = syncStateStore.getRemoteState(rootUri, fileRelPath);
-            if (SyncStateComparator.bothMatch(
+            if (SyncStateComparator.uploadPending(storedState)) {
+              // An earlier upload broke off and its truncated file could not be removed. It carries
+              // the server's time of that moment and would otherwise pass for the newer version.
+              long newRemoteSize =
+                  uploadFileOrDiscard(
+                      share,
+                      localFile,
+                      remoteFilePath,
+                      localModified,
+                      localSize,
+                      rootUri,
+                      fileRelPath);
+              recorder.log(SyncActionLog.Action.UPLOADED, fileRelPath);
+              syncStateStore.saveRemoteState(
+                  rootUri,
+                  fileRelPath,
+                  remoteFilePath,
+                  localSize,
+                  localModified,
+                  newRemoteSize,
+                  localModified,
+                  false);
+            } else if (SyncStateComparator.bothMatch(
                 storedState, localSize, localModified, remoteSize, remoteModified)) {
               LogUtils.d(TAG, "Skipping upload (both sides match sync state): " + name);
               recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "same (DB state)");
@@ -726,7 +756,15 @@ public class FolderSyncWorker extends Worker {
                         storedState, localSize, localModified, remoteSize, remoteModified))) {
               // Changed here only: up. In a two-way sync whatever the times say, as the download
               // phase would otherwise put the server copy over the change (see localChangedOnly)
-              long newRemoteSize = uploadFile(share, localFile, remoteFilePath, localModified);
+              long newRemoteSize =
+                  uploadFileOrDiscard(
+                      share,
+                      localFile,
+                      remoteFilePath,
+                      localModified,
+                      localSize,
+                      rootUri,
+                      fileRelPath);
               recorder.log(SyncActionLog.Action.UPLOADED, fileRelPath);
               syncStateStore.saveRemoteState(
                   rootUri,
@@ -758,7 +796,15 @@ public class FolderSyncWorker extends Worker {
                   remoteModified,
                   false);
             } else if (syncComparator.isLocalNewer(localModified, remoteModified)) {
-              long newRemoteSize = uploadFile(share, localFile, remoteFilePath, localModified);
+              long newRemoteSize =
+                  uploadFileOrDiscard(
+                      share,
+                      localFile,
+                      remoteFilePath,
+                      localModified,
+                      localSize,
+                      rootUri,
+                      fileRelPath);
               recorder.log(SyncActionLog.Action.UPLOADED, fileRelPath);
               syncStateStore.saveRemoteState(
                   rootUri,
@@ -926,7 +972,12 @@ public class FolderSyncWorker extends Worker {
               long localSize = localEntry.length();
 
               FileSyncState storedState = syncStateStore.getRemoteState(rootUri, fileRelPath);
-              if (SyncStateComparator.bothMatch(
+              if (twoWay && SyncStateComparator.uploadPending(storedState)) {
+                // The server file is what an interrupted upload left behind: never put it over
+                // the local original. The upload phase of the next run replaces it.
+                LogUtils.d(TAG, "Skipping download (upload was interrupted): " + name);
+                recorder.log(SyncActionLog.Action.SKIPPED, fileRelPath, "upload was interrupted");
+              } else if (SyncStateComparator.bothMatch(
                   storedState, localSize, localModified, remoteSize, remoteModified)) {
                 LogUtils.d(TAG, "Skipping download (unchanged per stored metadata): " + name);
                 recorder.log(
@@ -1120,12 +1171,87 @@ public class FolderSyncWorker extends Worker {
   }
 
   /**
+   * Uploads a local file and makes sure that an upload which does not complete cannot pass for a
+   * finished one.
+   *
+   * <p>The server file is written in place, so a dropped connection leaves a truncated file under
+   * the real name, with the server's current time. The next run would take it for the newer
+   * version: a one-way sync would never repair it, a two-way sync would download it over the local
+   * original. Therefore the sync state is marked as "upload pending" as soon as writing begins. If
+   * the upload fails, the truncated file is removed; if that is not possible either (connection
+   * gone), the mark stays and the next run uploads the file again, whatever the times say.
+   *
+   * @return the verified remote file size in bytes
+   */
+  private long uploadFileOrDiscard(
+      DiskShare share,
+      DocumentFile localFile,
+      String remotePath,
+      long localLastModified,
+      long localSize,
+      String rootUri,
+      String fileRelPath)
+      throws Exception {
+    boolean[] writeStarted = {false};
+    try {
+      return uploadFile(
+          share,
+          localFile,
+          remotePath,
+          localLastModified,
+          () -> {
+            writeStarted[0] = true;
+            syncStateStore.saveRemoteState(
+                rootUri,
+                fileRelPath,
+                remotePath,
+                localSize,
+                localLastModified,
+                FileSyncState.UPLOAD_PENDING,
+                FileSyncState.UPLOAD_PENDING,
+                false);
+          });
+    } catch (Exception e) {
+      if (writeStarted[0]) {
+        discardIncompleteUpload(share, remotePath, rootUri, fileRelPath, e);
+      }
+      throw e;
+    }
+  }
+
+  private void discardIncompleteUpload(
+      DiskShare share, String remotePath, String rootUri, String fileRelPath, Exception cause) {
+    boolean deleted = false;
+    try {
+      share.rm(remotePath);
+      deleted = true;
+      // Nothing on the server any more: the next run uploads the file as a new one.
+      syncStateStore.deleteState(rootUri, fileRelPath);
+    } catch (Exception e) {
+      LogUtils.w(TAG, "Could not remove incomplete upload " + remotePath + ": " + e.getMessage());
+    }
+    recorder.log(
+        SyncActionLog.Action.DISCARDED,
+        fileRelPath,
+        "incomplete upload"
+            + (deleted ? "" : ", could not delete, will upload again")
+            + ": "
+            + cause.getMessage());
+    LogUtils.w(TAG, "Discarded incomplete upload " + remotePath + " (deleted=" + deleted + ")");
+  }
+
+  /**
    * Uploads a local DocumentFile to the remote SMB share.
    *
+   * @param onWriteStarted called once the server file is open for writing, and thereby truncated
    * @return the verified remote file size in bytes (from the integrity check)
    */
   private long uploadFile(
-      DiskShare share, DocumentFile localFile, String remotePath, long localLastModified)
+      DiskShare share,
+      DocumentFile localFile,
+      String remotePath,
+      long localLastModified,
+      Runnable onWriteStarted)
       throws Exception {
     LogUtils.d(TAG, "Uploading: " + localFile.getName() + " -> " + remotePath);
 
@@ -1145,6 +1271,8 @@ public class FolderSyncWorker extends Worker {
             SMB2ShareAccess.ALL,
             SMB2CreateDisposition.FILE_OVERWRITE_IF,
             null)) {
+      // Opening has truncated the server file: from here on it is incomplete until we are done.
+      onWriteStarted.run();
 
       try (InputStream is =
               getApplicationContext().getContentResolver().openInputStream(localFile.getUri());

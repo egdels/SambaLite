@@ -28,6 +28,13 @@ import androidx.room.PrimaryKey;
     })
 public class FileSyncState {
 
+  /**
+   * Value of {@link #remoteSize} and {@link #remoteLastModified} while an upload to the server file
+   * is under way or has broken off: the server file is incomplete and must not be taken for a
+   * version of its own.
+   */
+  public static final long UPLOAD_PENDING = -2;
+
   @PrimaryKey(autoGenerate = true)
   public long id;
 

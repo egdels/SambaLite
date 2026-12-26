@@ -134,6 +134,46 @@ public class FolderSyncWorkerTwoWayTest {
   }
 
   /**
+   * An upload that broke off leaves a truncated file on the server, with the server's time of that
+   * moment. It must not pass for a newer version and come down over the local original.
+   */
+  @Test
+  public void aTruncatedFileLeftByAnInterruptedUploadIsReplacedNotDownloaded() throws Exception {
+    long hourAgo = System.currentTimeMillis() / 1000 - 3600;
+    serverFile("old version", hourAgo);
+    saveConnection();
+    saveConfig();
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+    File local = new File(FileFolderProvider.dir, "notes.txt");
+    assertEquals("old version", read(local));
+
+    // The file is edited here. Its upload breaks off after a few bytes and the truncated server
+    // file cannot be removed any more: the sync state keeps the mark "upload pending".
+    Files.write(local.toPath(), "a long local edit".getBytes(StandardCharsets.UTF_8));
+    serverFile("a long", System.currentTimeMillis() / 1000 + 5);
+    de.schliweb.sambalite.sync.db.SyncStateStore store =
+        new de.schliweb.sambalite.sync.db.SyncStateStore(context);
+    Executors.newSingleThreadExecutor()
+        .submit(
+            () ->
+                store.saveRemoteState(
+                    LOCAL_TREE.toString(),
+                    "notes.txt",
+                    "/docs/notes.txt",
+                    local.length(),
+                    local.lastModified(),
+                    de.schliweb.sambalite.sync.db.FileSyncState.UPLOAD_PENDING,
+                    de.schliweb.sambalite.sync.db.FileSyncState.UPLOAD_PENDING,
+                    false))
+        .get();
+
+    assertEquals(actionLog.getEntries().toString(), ListenableWorker.Result.success(), runWorker());
+
+    assertEquals("a long local edit", read(local));
+    assertEquals("a long local edit", serverContent());
+  }
+
+  /**
    * #54: a WiFi-only sync caught up when WiFi is back counts as synced when the periodic run skipped
    * it, so that a daily sync is due again at the next day's run and not only the day after.
    */
