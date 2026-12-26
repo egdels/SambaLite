@@ -56,10 +56,27 @@ public class ThumbnailManager {
       Set.of(
           "jpg", "jpeg", "png", "gif", "bmp", "webp", "heif", "heic", "avif", "wbmp", "ico", "tiff",
           "tif");
+
+  /** Android cannot decode these: loading them for a thumbnail only cost the transfer. */
+  private static final Set<String> NO_THUMBNAIL = Set.of("tiff", "tif");
+
+  /**
+   * How much of a photo is read first. A camera's JPEG carries a small preview in its EXIF data,
+   * which lies within the first 64 KB; with it the rest of the file is never transferred.
+   */
+  static final int HEAD_BYTES = 128 * 1024;
+
+  /**
+   * Whole files are read into memory for at most this many megabytes at a time, over all workers:
+   * small files load side by side, large ones one after the other.
+   */
+  private static final int WHOLE_FILE_BUDGET_MB = 24;
+
   private static final Set<String> THUMBNAIL_EXTENSIONS;
 
   static {
     java.util.HashSet<String> all = new java.util.HashSet<>(IMAGE_EXTENSIONS);
+    all.removeAll(NO_THUMBNAIL);
     all.add("pdf");
     THUMBNAIL_EXTENSIONS = Set.copyOf(all);
   }
@@ -75,6 +92,21 @@ public class ThumbnailManager {
 
   @NonNull
   private final Set<String> pendingKeys = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+  /**
+   * The views that wait for the thumbnail of a key. A list may show the same file in another row
+   * before its thumbnail has arrived; all of them get it. Guarded by {@link #waitLock}, as is the
+   * step from "waiting" to "pending" and back.
+   */
+  @NonNull
+  private final java.util.Map<String, java.util.List<WeakReference<ImageView>>> waiting =
+      new java.util.HashMap<>();
+
+  @NonNull private final Object waitLock = new Object();
+
+  @NonNull
+  private final java.util.concurrent.Semaphore wholeFileBudget =
+      new java.util.concurrent.Semaphore(WHOLE_FILE_BUDGET_MB, true);
 
   private SmbConnection connection;
 
@@ -209,19 +241,16 @@ public class ThumbnailManager {
       long lastModified,
       @NonNull ImageView imageView,
       int fallbackResId) {
-    if (connection == null) {
-      LogUtils.d(TAG, "No connection set, using fallback icon");
-      imageView.setImageResource(fallbackResId);
-      return;
-    }
-
-    if (fileSize > MAX_THUMBNAIL_FILE_SIZE) {
-      LogUtils.d(TAG, "File too large for thumbnail: " + remotePath);
+    // The tag says what this view shows now. It is set on every path, before anything else: a
+    // thumbnail that arrives late for the file this row showed before must not land here.
+    if (connection == null || fileSize > MAX_THUMBNAIL_FILE_SIZE) {
+      imageView.setTag(null);
       imageView.setImageResource(fallbackResId);
       return;
     }
 
     String cacheKey = getCacheKey(remotePath, fileSize, lastModified);
+    imageView.setTag(cacheKey);
 
     // Check memory cache first
     Bitmap cached = memoryCache.get(cacheKey);
@@ -230,38 +259,38 @@ public class ThumbnailManager {
       return;
     }
 
-    // Tag the ImageView with the current path to detect recycled views
-    imageView.setTag(cacheKey);
     imageView.setImageResource(fallbackResId);
 
-    // Skip if already queued/in-progress for this key
-    if (!pendingKeys.add(cacheKey)) {
-      return;
+    synchronized (waitLock) {
+      waiting
+          .computeIfAbsent(cacheKey, k -> new java.util.ArrayList<>(2))
+          .add(new WeakReference<>(imageView));
+      // Already queued or in progress for this key: its result goes to this view too
+      if (!pendingKeys.add(cacheKey)) {
+        return;
+      }
     }
 
-    WeakReference<ImageView> imageViewRef = new WeakReference<>(imageView);
     SmbConnection conn = this.connection;
 
     // Fast path: check the disk cache on a dedicated executor first, so cached
     // thumbnails appear immediately and are not queued behind slow downloads.
     diskExecutor.execute(
         () -> {
+          if (abandonIfNobodyWaits(cacheKey)) {
+            return;
+          }
           boolean handedOff = false;
           try {
-            if (isViewRecycled(imageViewRef, cacheKey)) {
-              return;
-            }
-
             // Check negative cache marker (no thumbnail available for this file)
             if (new File(cacheDir, cacheKey + ".nocover").exists()) {
-              LogUtils.d(TAG, "Skipping thumbnail (cached negative result): " + remotePath);
-              postResult(imageViewRef, cacheKey, null, fallbackResId);
               return;
             }
 
             Bitmap diskBitmap = loadFromDiskCache(cacheKey);
             if (diskBitmap != null) {
-              postResult(imageViewRef, cacheKey, diskBitmap, fallbackResId);
+              handedOff = true;
+              finish(cacheKey, diskBitmap, fallbackResId);
               return;
             }
 
@@ -271,60 +300,80 @@ public class ThumbnailManager {
                 new ThumbnailTask(
                     cacheKey,
                     () -> {
+                      // Nobody shows this file any more: skip the expensive download
+                      if (abandonIfNobodyWaits(cacheKey)) {
+                        return;
+                      }
+                      Bitmap bitmap = null;
                       try {
-                        // Check if the ImageView was recycled before the expensive download.
-                        // The check is done in a helper method so no strong ImageView
-                        // reference stays on this thread's stack during the long download
-                        // (would otherwise leak the view and its Activity context).
-                        if (isViewRecycled(imageViewRef, cacheKey)) {
-                          return;
-                        }
-                        Bitmap bitmap = downloadThumbnail(conn, remotePath, cacheKey);
-                        postResult(imageViewRef, cacheKey, bitmap, fallbackResId);
-                      } catch (Exception e) {
-                        LogUtils.d(
-                            TAG,
-                            "Failed to load thumbnail for: " + remotePath + " - " + e.getMessage());
+                        bitmap = downloadThumbnail(conn, remotePath, fileSize, cacheKey);
+                      } catch (Exception | OutOfMemoryError e) {
+                        LogUtils.d(TAG, "Failed to load thumbnail: " + e);
                       } finally {
-                        pendingKeys.remove(cacheKey);
+                        finish(cacheKey, bitmap, fallbackResId);
                       }
                     }));
-          } catch (Exception e) {
-            LogUtils.d(TAG, "Failed to load thumbnail for: " + remotePath + " - " + e.getMessage());
+          } catch (Exception | OutOfMemoryError e) {
+            LogUtils.d(TAG, "Failed to load thumbnail: " + e);
           } finally {
             if (!handedOff) {
-              pendingKeys.remove(cacheKey);
+              finish(cacheKey, null, fallbackResId);
             }
           }
         });
   }
 
   /**
-   * Checks whether the ImageView referenced by the given WeakReference has been garbage collected
-   * or recycled for a different item. Kept in a separate method so the strong ImageView reference
-   * only exists within this short-lived stack frame and never lingers as a Java local on a
-   * background thread during long-running work (which would leak the view's Activity context).
+   * Tells the thumbnail manager that this view now shows something else than a thumbnail (a folder,
+   * a file without one): a thumbnail still on its way for the row's former file is dropped.
    */
-  private static boolean isViewRecycled(
-      @NonNull WeakReference<ImageView> imageViewRef, @NonNull String cacheKey) {
-    ImageView iv = imageViewRef.get();
-    return iv == null || !cacheKey.equals(iv.getTag());
+  public static void release(@NonNull ImageView imageView) {
+    imageView.setTag(null);
   }
 
-  /** Posts the loaded bitmap (or the fallback icon) to the ImageView on the main thread. */
-  private void postResult(
-      @NonNull WeakReference<ImageView> imageViewRef,
-      @NonNull String cacheKey,
-      @Nullable Bitmap bitmap,
-      int fallbackResId) {
+  /**
+   * Ends the work for a key when no view shows its file any more. Deciding and forgetting are one
+   * step, so that a view which starts to wait meanwhile is either seen here or starts anew.
+   */
+  private boolean abandonIfNobodyWaits(@NonNull String cacheKey) {
+    synchronized (waitLock) {
+      java.util.List<WeakReference<ImageView>> views = waiting.get(cacheKey);
+      if (views != null) {
+        for (WeakReference<ImageView> ref : views) {
+          ImageView iv = ref.get();
+          if (iv != null && cacheKey.equals(iv.getTag())) {
+            return false;
+          }
+        }
+      }
+      waiting.remove(cacheKey);
+      pendingKeys.remove(cacheKey);
+      return true;
+    }
+  }
+
+  /** Ends the work for a key and hands the result to every view that still shows its file. */
+  private void finish(@NonNull String cacheKey, @Nullable Bitmap bitmap, int fallbackResId) {
+    synchronized (waitLock) {
+      pendingKeys.remove(cacheKey);
+    }
     mainHandler.post(
         () -> {
-          ImageView iv = imageViewRef.get();
-          if (iv != null && cacheKey.equals(iv.getTag())) {
-            if (bitmap != null) {
-              iv.setImageBitmap(bitmap);
-            } else {
-              iv.setImageResource(fallbackResId);
+          java.util.List<WeakReference<ImageView>> views;
+          synchronized (waitLock) {
+            views = waiting.remove(cacheKey);
+          }
+          if (views == null) {
+            return;
+          }
+          for (WeakReference<ImageView> ref : views) {
+            ImageView iv = ref.get();
+            if (iv != null && cacheKey.equals(iv.getTag())) {
+              if (bitmap != null) {
+                iv.setImageBitmap(bitmap);
+              } else {
+                iv.setImageResource(fallbackResId);
+              }
             }
           }
         });
@@ -349,7 +398,10 @@ public class ThumbnailManager {
     }
 
     void onDropped() {
-      pendingKeys.remove(cacheKey);
+      synchronized (waitLock) {
+        waiting.remove(cacheKey);
+        pendingKeys.remove(cacheKey);
+      }
     }
   }
 
@@ -420,30 +472,50 @@ public class ThumbnailManager {
   }
 
   /**
-   * Downloads the remote file once (single SMB file handle) and decodes the thumbnail from the
-   * in-memory data. Caches the result on disk and in memory, or writes a negative cache marker.
+   * Gets the thumbnail of a remote file with as little of the file as possible, caches it on disk
+   * and in memory, or writes a negative cache marker.
+   *
+   * <p>Of a JPEG only the beginning is read first: a camera's photo carries a small preview there.
+   * Only a file without one is read whole, and whole files are held back so that together they
+   * never take more than {@link #WHOLE_FILE_BUDGET_MB} MB of memory.
    */
   @Nullable
   private Bitmap downloadThumbnail(
-      @NonNull SmbConnection conn, @NonNull String remotePath, @NonNull String cacheKey) {
+      @NonNull SmbConnection conn,
+      @NonNull String remotePath,
+      long fileSize,
+      @NonNull String cacheKey)
+      throws InterruptedException {
     File noCoverMarker = new File(cacheDir, cacheKey + ".nocover");
     File thumbFile = new File(cacheDir, cacheKey + ".thumb");
 
-    // Read the file once into memory using a single SMB file handle. Bounds decoding,
-    // sampled decoding and EXIF parsing all reuse this buffer (no repeated network reads).
-    byte[] data;
+    Bitmap bitmap = null;
+    boolean readWhole = true;
     try {
-      data = smbRepository.readFileBytes(conn, remotePath, MAX_THUMBNAIL_FILE_SIZE);
+      if (isJpegFile(remotePath)) {
+        byte[] head = smbRepository.readRange(conn, remotePath, 0, HEAD_BYTES);
+        byte[] preview = embeddedPreview(head);
+        if (preview != null) {
+          bitmap = rotated(decodeSampledBitmapFromBytes(preview), orientationOf(head));
+        }
+        if (bitmap == null && head.length < HEAD_BYTES) {
+          // A small file: the beginning was all of it
+          bitmap = decodeSampledBitmapFromBytes(head);
+          readWhole = false;
+        }
+      }
+      if (bitmap == null && readWhole) {
+        bitmap = thumbnailOfWholeFile(conn, remotePath, fileSize, cacheKey);
+      }
+    } catch (InterruptedException e) {
+      throw e;
+    } catch (OutOfMemoryError e) {
+      // Not this time; no marker, so that it is tried again when memory is there
+      LogUtils.w(TAG, "Not enough memory for a thumbnail of " + fileSize + " bytes");
+      return null;
     } catch (Exception e) {
       LogUtils.d(TAG, "Download failed for thumbnail: " + remotePath + " - " + e.getMessage());
       return null;
-    }
-
-    Bitmap bitmap;
-    if (isPdfFile(remotePath)) {
-      bitmap = renderPdfThumbnailFromBytes(data, cacheKey);
-    } else {
-      bitmap = decodeSampledBitmapFromBytes(data);
     }
 
     if (bitmap != null) {
@@ -460,6 +532,127 @@ public class ThumbnailManager {
       LogUtils.d(TAG, "No thumbnail extracted, cached negative result: " + remotePath);
     }
     return bitmap;
+  }
+
+  @Nullable
+  private Bitmap thumbnailOfWholeFile(
+      @NonNull SmbConnection conn,
+      @NonNull String remotePath,
+      long fileSize,
+      @NonNull String cacheKey)
+      throws Exception {
+    int megabytes =
+        (int) Math.min(WHOLE_FILE_BUDGET_MB, Math.max(1, (fileSize + (1 << 20) - 1) >> 20));
+    wholeFileBudget.acquire(megabytes);
+    try {
+      byte[] data = smbRepository.readFileBytes(conn, remotePath, MAX_THUMBNAIL_FILE_SIZE);
+      return isPdfFile(remotePath)
+          ? renderPdfThumbnailFromBytes(data, cacheKey)
+          : decodeSampledBitmapFromBytes(data);
+    } finally {
+      wholeFileBudget.release(megabytes);
+    }
+  }
+
+  private static boolean isJpegFile(@NonNull String filename) {
+    String lower = filename.toLowerCase(Locale.ROOT);
+    return lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+  }
+
+  /**
+   * The preview picture a camera stores in the EXIF data of a JPEG, read from the beginning of the
+   * file; null if there is none or it does not lie within {@code head}.
+   */
+  @Nullable
+  static byte[] embeddedPreview(@NonNull byte[] head) {
+    byte[] exifOnly = exifOnly(head);
+    if (exifOnly == null) {
+      return null;
+    }
+    try {
+      ExifInterface exif = new ExifInterface(new ByteArrayInputStream(exifOnly));
+      byte[] preview = exif.hasThumbnail() ? exif.getThumbnailBytes() : null;
+      // A JPEG of its own: starts with FF D8
+      if (preview != null
+          && preview.length > 4
+          && (preview[0] & 0xFF) == 0xFF
+          && (preview[1] & 0xFF) == 0xD8) {
+        return preview;
+      }
+    } catch (Exception e) {
+      // No EXIF data that can be read: the file is loaded whole
+    }
+    return null;
+  }
+
+  private static int orientationOf(@NonNull byte[] head) {
+    byte[] exifOnly = exifOnly(head);
+    if (exifOnly == null) {
+      return 0;
+    }
+    try {
+      ExifInterface exif = new ExifInterface(new ByteArrayInputStream(exifOnly));
+      return orientationToRotation(
+          exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL));
+    } catch (Exception e) {
+      return 0;
+    }
+  }
+
+  /**
+   * A JPEG of nothing but the EXIF block found in {@code head}, or null if there is none or it is
+   * cut off. The EXIF reader gives up on a file that ends in the middle; this way it never sees the
+   * part that is missing.
+   */
+  @Nullable
+  static byte[] exifOnly(@NonNull byte[] head) {
+    if (head.length < 4 || (head[0] & 0xFF) != 0xFF || (head[1] & 0xFF) != 0xD8) {
+      return null;
+    }
+    int at = 2;
+    while (at + 4 <= head.length && (head[at] & 0xFF) == 0xFF) {
+      int marker = head[at + 1] & 0xFF;
+      if (marker == 0xDA || marker == 0xD9) {
+        return null; // picture data begins: no EXIF block before it
+      }
+      int length = ((head[at + 2] & 0xFF) << 8) | (head[at + 3] & 0xFF);
+      if (length < 2) {
+        return null;
+      }
+      int end = at + 2 + length;
+      if (marker == 0xE1
+          && length >= 8
+          && end <= head.length
+          && head[at + 4] == 'E'
+          && head[at + 5] == 'x'
+          && head[at + 6] == 'i'
+          && head[at + 7] == 'f') {
+        byte[] out = new byte[2 + (end - at) + 2];
+        out[0] = (byte) 0xFF;
+        out[1] = (byte) 0xD8;
+        System.arraycopy(head, at, out, 2, end - at);
+        out[out.length - 2] = (byte) 0xFF;
+        out[out.length - 1] = (byte) 0xD9;
+        return out;
+      }
+      at = end;
+    }
+    return null;
+  }
+
+  @Nullable
+  private static Bitmap rotated(@Nullable Bitmap bitmap, int rotation) {
+    if (bitmap == null || rotation == 0) {
+      return bitmap;
+    }
+    Matrix matrix = new Matrix();
+    matrix.postRotate(rotation);
+    Bitmap rotated =
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+    if (rotated != bitmap) {
+      bitmap.recycle();
+    }
+    return rotated;
   }
 
   @Nullable

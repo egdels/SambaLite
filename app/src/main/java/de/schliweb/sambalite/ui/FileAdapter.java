@@ -692,6 +692,8 @@ public class FileAdapter extends RecyclerView.Adapter<FileAdapter.FileViewHolder
             iconView,
             fallbackIcon);
       } else {
+        // A thumbnail still on its way for this row's former file must not replace the icon
+        ThumbnailManager.release(iconView);
         // Restore default icon layout
         float density = itemView.getContext().getResources().getDisplayMetrics().density;
         int iconSizePx = (int) (24 * density);

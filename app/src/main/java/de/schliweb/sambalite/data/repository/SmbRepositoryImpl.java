@@ -1212,20 +1212,22 @@ public class SmbRepositoryImpl implements SmbRepository {
                       + fileSize
                       + " bytes)");
             }
-            java.io.ByteArrayOutputStream out =
-                new java.io.ByteArrayOutputStream((int) Math.max(16, fileSize));
-            byte[] chunk = new byte[(int) Math.min(chunkSize, Math.max(1, fileSize))];
-            long offset = 0;
-            while (offset < fileSize) {
-              int toRead = (int) Math.min(chunk.length, fileSize - offset);
-              int read = remoteFile.read(chunk, offset, 0, toRead);
+            if (fileSize > Integer.MAX_VALUE - 8) {
+              throw new IOException("File too large to read into memory: " + remotePath);
+            }
+            // Read straight into one buffer of the file's size: a growing stream and its
+            // final copy held the file in memory twice
+            byte[] data = new byte[(int) fileSize];
+            int offset = 0;
+            while (offset < data.length) {
+              int toRead = Math.min(chunkSize, data.length - offset);
+              int read = remoteFile.read(data, offset, offset, toRead);
               if (read <= 0) {
                 break;
               }
-              out.write(chunk, 0, read);
               offset += read;
             }
-            return out.toByteArray();
+            return offset == data.length ? data : Arrays.copyOf(data, offset);
           }
         });
   }
