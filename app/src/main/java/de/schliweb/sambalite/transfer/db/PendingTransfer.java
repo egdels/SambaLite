@@ -100,4 +100,12 @@ public class PendingTransfer {
   /** Sort order within a batch. */
   @ColumnInfo(name = "sort_order")
   public int sortOrder;
+
+  /**
+   * For downloads: the local target existed before this download and has not been overwritten yet.
+   * Such a file is the user's own copy, so a failed, cancelled or removed download must not delete
+   * it. Cleared as soon as the download starts writing to the file.
+   */
+  @ColumnInfo(name = "keep_target", defaultValue = "0")
+  public boolean keepTarget;
 }

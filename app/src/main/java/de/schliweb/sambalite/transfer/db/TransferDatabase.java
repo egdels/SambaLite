@@ -18,11 +18,22 @@ import androidx.room.RoomDatabase;
 /** Room database for persistent transfer queue. Separate from the sync database. */
 @Database(
     entities = {PendingTransfer.class},
-    version = 2,
+    version = 3,
     exportSchema = false)
 public abstract class TransferDatabase extends RoomDatabase {
 
   private static final String DATABASE_NAME = "sambalite_transfers.db";
+
+  /** Adds {@code keep_target}; the queue is kept. */
+  static final androidx.room.migration.Migration MIGRATION_2_3 =
+      new androidx.room.migration.Migration(2, 3) {
+        @Override
+        public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+          db.execSQL(
+              "ALTER TABLE pending_transfer ADD COLUMN keep_target INTEGER NOT NULL DEFAULT 0");
+        }
+      };
+
   private static volatile TransferDatabase instance;
 
   /** Returns the DAO for pending transfer operations. */
@@ -38,6 +49,7 @@ public abstract class TransferDatabase extends RoomDatabase {
           instance =
               Room.databaseBuilder(
                       context.getApplicationContext(), TransferDatabase.class, DATABASE_NAME)
+                  .addMigrations(MIGRATION_2_3)
                   .fallbackToDestructiveMigration(true)
                   .build();
         }

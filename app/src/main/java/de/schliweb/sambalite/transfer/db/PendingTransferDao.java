@@ -170,6 +170,13 @@ public interface PendingTransferDao {
   void markFailedPermanently(long id, @NonNull String error, long now);
 
   /**
+   * Marks the download's local target as written to: from now on a failed, cancelled or removed
+   * download may delete it, see {@link PendingTransfer#keepTarget}.
+   */
+  @Query("UPDATE pending_transfer SET keep_target = 0 WHERE id = :id")
+  void clearKeepTarget(long id);
+
+  /**
    * Marks every queued transfer (pending, or failed with retries left) as failed without further
    * automatic retries, e.g. when the device ran out of storage: the worker stops, and without this
    * the transfers would look pending forever. A manual retry from the queue starts them again.

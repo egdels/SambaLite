@@ -663,6 +663,7 @@ public class TransferWorker extends Worker {
    */
   private void discardIncompleteDownload(PendingTransfer transfer) {
     if (!"DOWNLOAD".equals(transfer.transferType) || transfer.localUri == null) return;
+    if (transfer.keepTarget) return; // the user's own file, not written to yet
     ContentResolver resolver = getApplicationContext().getContentResolver();
     Uri uri = Uri.parse(transfer.localUri);
     boolean recreatable = SafDocumentUris.parentDocumentUri(uri) != null;
@@ -1149,6 +1150,7 @@ public class TransferWorker extends Worker {
 
         PendingTransfer t = new PendingTransfer();
         t.transferType = "DOWNLOAD";
+        t.keepTarget = existing != null && existing.isFile();
         t.localUri = localFile.getUri().toString();
         t.remotePath = childPath;
         t.connectionId = connectionId;
@@ -1232,6 +1234,11 @@ public class TransferWorker extends Worker {
                 + e.getMessage());
       }
 
+      // From here on the old content of the target is gone: it is no longer the user's own copy.
+      if (transfer.keepTarget) {
+        dao.clearKeepTarget(transfer.id);
+        transfer.keepTarget = false;
+      }
       OutputStream rawOut =
           de.schliweb.sambalite.util.SafStreams.openForOverwrite(resolver, targetUri);
       if (rawOut == null) {

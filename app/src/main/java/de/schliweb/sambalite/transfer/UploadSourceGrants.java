@@ -290,13 +290,15 @@ public final class UploadSourceGrants {
   /**
    * Deletes the local files of downloads that the user cancelled or removed before they finished.
    * The file picker or the folder download created them up front, so they are empty or truncated
-   * and would otherwise look like real copies of the remote files.
+   * and would otherwise look like real copies of the remote files. A target that existed before the
+   * download and was not written to yet ({@link PendingTransfer#keepTarget}) is left alone.
    */
   static void discardIncompleteDownloads(
       @NonNull Context context, @NonNull List<PendingTransfer> downloads) {
     ContentResolver resolver = context.getApplicationContext().getContentResolver();
     for (PendingTransfer t : downloads) {
       if (t.localUri == null) continue;
+      if (t.keepTarget) continue; // the user's own file, not written to yet
       Uri uri = Uri.parse(t.localUri);
       try {
         long size = localSize(resolver, uri);
