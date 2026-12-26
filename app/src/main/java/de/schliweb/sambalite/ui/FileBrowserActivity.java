@@ -123,6 +123,24 @@ public class FileBrowserActivity extends AppCompatActivity
   /** Instance state key of the multi-selection kept across a rotation. */
   private static final String STATE_SELECTED_PATHS = "selected_paths";
 
+  private static final String STATE_SELECTION_RETAINED = "selection_retained";
+
+  /** The most the selected paths may take up in the saved state, far below Android's limit. */
+  static final int MAX_SAVED_SELECTION_BYTES = 100 * 1024;
+
+  /** A selection too large for the saved state, see {@link #onSaveInstanceState}. */
+  @Nullable private static java.util.ArrayList<String> retainedSelection;
+
+  /** Whether the selected paths are small enough to go into the saved instance state. */
+  static boolean fitsInSavedState(@NonNull java.util.List<String> paths) {
+    long bytes = 0;
+    for (String path : paths) {
+      bytes += 8 + 2L * path.length(); // UTF-16 in a Parcel, plus length and padding
+      if (bytes > MAX_SAVED_SELECTION_BYTES) return false;
+    }
+    return true;
+  }
+
   /** Entries in the current folder, shown as toolbar subtitle; -1 until the first listing. */
   private int folderItemCount = -1;
 
@@ -414,8 +432,13 @@ public class FileBrowserActivity extends AppCompatActivity
     setupUIEventListeners();
 
     if (savedInstanceState != null) {
-      fileListController.restoreSelection(
-          savedInstanceState.getStringArrayList(STATE_SELECTED_PATHS));
+      if (savedInstanceState.getBoolean(STATE_SELECTION_RETAINED)) {
+        fileListController.restoreSelection(retainedSelection);
+      } else {
+        fileListController.restoreSelection(
+            savedInstanceState.getStringArrayList(STATE_SELECTED_PATHS));
+      }
+      retainedSelection = null;
       dialogController.restoreOpenInputDialog(savedInstanceState.getBundle(STATE_INPUT_DIALOG));
     }
 
@@ -540,7 +563,17 @@ public class FileBrowserActivity extends AppCompatActivity
     // Keep the list position and the multi-selection across a rotation
     if (fileListController != null) {
       fileListController.saveScrollState();
-      outState.putStringArrayList(STATE_SELECTED_PATHS, fileListController.getSelectionForSave());
+      java.util.ArrayList<String> selection = fileListController.getSelectionForSave();
+      if (selection == null || fitsInSavedState(selection)) {
+        outState.putStringArrayList(STATE_SELECTED_PATHS, selection);
+        retainedSelection = null;
+      } else {
+        // "Select all" in a folder of thousands of files: too large for the saved state, which
+        // Android refuses with a crash (TransactionTooLargeException). Kept in memory instead; it
+        // survives a rotation, though not the end of the process.
+        retainedSelection = selection;
+        outState.putBoolean(STATE_SELECTION_RETAINED, true);
+      }
     }
     // Keep an open rename or create-folder dialog with its input
     if (dialogController != null) {
