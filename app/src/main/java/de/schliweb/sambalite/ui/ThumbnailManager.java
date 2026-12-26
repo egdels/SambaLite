@@ -108,7 +108,12 @@ public class ThumbnailManager {
             return true;
           }
         };
-    this.executor = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS, lifoQueue);
+    // Work handed in after shutdown() is dropped, not refused with an exception: a file that is
+    // still being opened when the screen is rotated reports back to the manager of the closed
+    // screen, and the exception crashed the app.
+    this.executor =
+        new ThreadPoolExecutor(
+            3, 3, 0L, TimeUnit.MILLISECONDS, lifoQueue, new ThreadPoolExecutor.DiscardPolicy());
     // Separate executor for fast disk-cache decodes so cached thumbnails are not
     // queued behind slow network downloads (fast path when scrolling).
     LinkedBlockingDeque<Runnable> diskLifoQueue =
@@ -119,7 +124,9 @@ public class ThumbnailManager {
             return offerFirst(r);
           }
         };
-    this.diskExecutor = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, diskLifoQueue);
+    this.diskExecutor =
+        new ThreadPoolExecutor(
+            2, 2, 0L, TimeUnit.MILLISECONDS, diskLifoQueue, new ThreadPoolExecutor.DiscardPolicy());
     this.mainHandler = new Handler(Looper.getMainLooper());
 
     // Use 1/8th of available memory for thumbnail cache
