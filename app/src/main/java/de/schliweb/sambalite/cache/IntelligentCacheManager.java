@@ -369,6 +369,20 @@ public class IntelligentCacheManager {
    *
    * @param connection The SMB connection
    */
+  /**
+   * Forgets everything cached for a connection, if the cache is in use at all. For callers outside
+   * the file browser (a connection was edited or deleted), which must not fail without a cache.
+   */
+  public static void invalidateConnectionIfInitialized(@NonNull SmbConnection connection) {
+    IntelligentCacheManager manager = instance;
+    if (manager == null) return;
+    try {
+      manager.invalidateConnection(connection);
+    } catch (RuntimeException e) {
+      LogUtils.w(TAG, "Could not invalidate the cache of a connection: " + e.getMessage());
+    }
+  }
+
   public void invalidateConnection(@NonNull SmbConnection connection) {
     fileListOperations.invalidateAllFileLists(connection);
     searchOperations.invalidateAllSearchCaches(connection);

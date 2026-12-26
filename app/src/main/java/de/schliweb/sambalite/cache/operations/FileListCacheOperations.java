@@ -201,7 +201,9 @@ public class FileListCacheOperations {
     LogUtils.d(TAG, "Invalidating all file list caches for connection: " + connection.getName());
 
     // Generate invalidation pattern
-    String pattern = keyGenerator.generateInvalidationPattern(connection, "");
+    // The part every file list key of this connection starts with (see generateFileListKey).
+    // The pattern for an empty path would match the root folder's list only.
+    String pattern = "files_conn_" + connection.getId() + "_path_";
 
     // Remove matching entries
     int count = cacheStrategy.removePattern(pattern);

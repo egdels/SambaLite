@@ -157,6 +157,8 @@ public class FileListViewModelTest {
       // Mock the behavior of our cache manager
       when(cacheManager.getCachedFileList(any(SmbConnection.class), anyString()))
           .thenReturn(testFiles);
+      // The server still has the same content
+      when(smbRepository.listFiles(any(SmbConnection.class), anyString())).thenReturn(testFiles);
 
       // Act
       viewModel.loadFiles();
@@ -164,11 +166,44 @@ public class FileListViewModelTest {
       // Wait for background tasks to complete
       Thread.sleep(100);
 
-      // Assert
+      // Assert: shown from the cache, checked against the server once, nothing replaced
       verify(state).setLoading(true);
-      verify(smbRepository, times(0)).listFiles(any(SmbConnection.class), anyString());
+      verify(smbRepository, times(1)).listFiles(any(SmbConnection.class), anyString());
+      verify(state, times(1)).setFiles(any());
       verify(state).setFiles(eq(testFiles));
+      verify(cacheManager, never()).cacheFileList(any(), anyString(), any());
       verify(state).setLoading(false);
+    }
+  }
+
+  /**
+   * A file was overwritten on the server (saved again from a PC). That does not change the time of
+   * its folder, so the folder must be listed again: the listing shown from the cache has the old
+   * size and time, from which "open" would take its old copy for current.
+   */
+  @Test
+  public void aFileOverwrittenOnTheServer_replacesTheCachedListing() throws Exception {
+    Date before = new Date(System.currentTimeMillis() - 3_600_000L);
+    List<SmbFileItem> cached =
+        Arrays.asList(new SmbFileItem("doc.txt", "doc.txt", SmbFileItem.Type.FILE, 100, before));
+    List<SmbFileItem> onServer =
+        Arrays.asList(
+            new SmbFileItem("doc.txt", "doc.txt", SmbFileItem.Type.FILE, 250, new Date()));
+
+    try (MockedStatic<IntelligentCacheManager> mockedStatic =
+        mockStatic(IntelligentCacheManager.class)) {
+      mockedStatic.when(IntelligentCacheManager::getInstance).thenReturn(cacheManager);
+      when(cacheManager.getCachedFileList(any(SmbConnection.class), anyString()))
+          .thenReturn(cached);
+      when(smbRepository.listFiles(any(SmbConnection.class), anyString())).thenReturn(onServer);
+
+      viewModel.loadFiles();
+      Thread.sleep(100);
+
+      verify(cacheManager).cacheFileList(eq(testConnection), eq(""), eq(onServer));
+      org.mockito.InOrder inOrder = inOrder(state);
+      inOrder.verify(state).setFiles(eq(cached));
+      inOrder.verify(state).setFiles(eq(onServer));
     }
   }
 

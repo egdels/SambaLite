@@ -708,6 +708,26 @@ public class FileOperationsViewModel extends ViewModel {
         });
   }
 
+  /**
+   * Forgets cached folder listings after something was created, renamed or deleted in the current
+   * folder.
+   *
+   * @param folderAffected whether a folder was renamed or deleted (or may have been): the listings
+   *     of that folder and of everything below it are cached under paths that no longer exist. A
+   *     folder created later under the old name would show the old content. Cache keys cannot be
+   *     matched by path prefix, so all listings of the connection go.
+   */
+  private void invalidateListings(boolean folderAffected) {
+    SmbConnection connection = state.getConnection();
+    if (connection == null) return;
+    IntelligentCacheManager cache = IntelligentCacheManager.getInstance();
+    if (folderAffected) {
+      cache.invalidateConnection(connection);
+    } else {
+      cache.invalidateFileList(connection, state.getCurrentPathString());
+    }
+  }
+
   /** Synchronously checks whether a remote file exists. Must be called from a background thread. */
   public boolean checkFileExists(@NonNull String remotePath) {
     if (state.getConnection() == null) return false;
@@ -750,12 +770,7 @@ public class FileOperationsViewModel extends ViewModel {
 
             IntelligentCacheManager.getInstance()
                 .invalidateSearchCache(state.getConnection(), state.getCurrentPathString());
-            String cachePattern =
-                "conn_"
-                    + state.getConnection().getId()
-                    + "_path_"
-                    + state.getCurrentPathString().hashCode();
-            IntelligentCacheManager.getInstance().invalidateSync(cachePattern);
+            invalidateListings(false);
             fileListViewModel.refreshCurrentDirectory();
           } catch (Exception e) {
             LogUtils.e("FileOperationsViewModel", "Folder creation failed: " + e.getMessage());
@@ -839,12 +854,7 @@ public class FileOperationsViewModel extends ViewModel {
               mainHandler.post(() -> callback.onResult(true, ok));
             }
 
-            String cachePattern =
-                "conn_"
-                    + state.getConnection().getId()
-                    + "_path_"
-                    + state.getCurrentPathString().hashCode();
-            IntelligentCacheManager.getInstance().invalidateSync(cachePattern);
+            invalidateListings(file.isDirectory());
             IntelligentCacheManager.getInstance()
                 .invalidateSearchCache(state.getConnection(), state.getCurrentPathString());
             if (!skipRefresh) {
@@ -901,12 +911,7 @@ public class FileOperationsViewModel extends ViewModel {
     List<String> failed = smbRepository.deleteFiles(state.getConnection(), paths, progress);
     // Invalidate cache once after all deletions
     if (state.getConnection() != null) {
-      String cachePattern =
-          "conn_"
-              + state.getConnection().getId()
-              + "_path_"
-              + state.getCurrentPathString().hashCode();
-      IntelligentCacheManager.getInstance().invalidateSync(cachePattern);
+      invalidateListings(true);
       IntelligentCacheManager.getInstance()
           .invalidateSearchCache(state.getConnection(), state.getCurrentPathString());
     }
@@ -942,12 +947,7 @@ public class FileOperationsViewModel extends ViewModel {
             if (callback != null)
               mainHandler.post(() -> callback.onResult(true, "File renamed successfully"));
 
-            String cachePattern =
-                "conn_"
-                    + state.getConnection().getId()
-                    + "_path_"
-                    + state.getCurrentPathString().hashCode();
-            IntelligentCacheManager.getInstance().invalidateSync(cachePattern);
+            invalidateListings(file.isDirectory());
             IntelligentCacheManager.getInstance()
                 .invalidateSearchCache(state.getConnection(), state.getCurrentPathString());
 
@@ -955,9 +955,6 @@ public class FileOperationsViewModel extends ViewModel {
               LogUtils.d(
                   "FileOperationsViewModel",
                   "Renaming directory, invalidating directory cache: " + file.getPath());
-              String dirCachePattern =
-                  "conn_" + state.getConnection().getId() + "_path_" + file.getPath().hashCode();
-              IntelligentCacheManager.getInstance().invalidateSync(dirCachePattern);
               IntelligentCacheManager.getInstance()
                   .invalidateSearchCache(state.getConnection(), file.getPath());
             }

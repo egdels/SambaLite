@@ -664,8 +664,8 @@ public class FileListViewModel extends ViewModel {
   }
 
   /**
-   * Asynchronously validates the cache for a specific path. If the directory has changed on the
-   * server, it triggers a background refresh.
+   * Asynchronously validates the cache for a specific path: lists the folder again and, if the
+   * listing differs from the cached one, replaces the cache entry and what is shown.
    *
    * @param connection The SMB connection
    * @param path The path to validate
@@ -684,36 +684,16 @@ public class FileListViewModel extends ViewModel {
             // Set thread priority to background to avoid blocking the UI
             Thread.currentThread().setPriority(Thread.NORM_PRIORITY - 1);
             LogUtils.d("FileListViewModel", "Validating cache for: " + path);
-            SmbFileItem remoteDir =
-                de.schliweb.sambalite.util.InteractiveCalls.withTimeout(
-                    () -> smbRepository.getFileItem(connection, path));
-            if (remoteDir == null) return;
-
-            // Retrieve currently cached data to compare with remote
             List<SmbFileItem> cachedFiles =
                 IntelligentCacheManager.getInstance().getCachedFileList(connection, path);
 
-            // Heuristic: If we have cached files and the remote directory's last modified time
-            // is not newer than our latest cached file's timestamp, we can assume the cache is
-            // still valid.
-            if (cachedFiles != null && !cachedFiles.isEmpty()) {
-              long newestCachedTimestamp = 0;
-              for (SmbFileItem item : cachedFiles) {
-                if (item.getLastModified() != null) {
-                  newestCachedTimestamp =
-                      Math.max(newestCachedTimestamp, item.getLastModified().getTime());
-                }
-              }
-
-              if (remoteDir.getLastModified() != null
-                  && remoteDir.getLastModified().getTime() <= newestCachedTimestamp) {
-                LogUtils.d("FileListViewModel", "Cache is still up to date for: " + path);
-                return;
-              }
-            }
-
-            // Re-list and re-cache if needed (background refresh)
-            List<SmbFileItem> fileList = smbRepository.listFiles(connection, path);
+            // Always list the folder again. Its own modification time only tells whether entries
+            // were added or removed: a file overwritten in place (a document saved again from a
+            // PC) leaves it untouched, and the cached listing would go on showing the old size and
+            // time, from which "open" would take the old copy for current.
+            List<SmbFileItem> fileList =
+                de.schliweb.sambalite.util.InteractiveCalls.withTimeout(
+                    () -> smbRepository.listFiles(connection, path));
 
             // Only proceed if the list has actually changed
             if (cachedFiles != null && areFileListEqual(cachedFiles, fileList)) {

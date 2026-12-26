@@ -286,6 +286,9 @@ public class MainViewModel extends ViewModel {
         () -> {
           try {
             connectionRepository.saveConnection(connection);
+            // An edited connection may point at another server or share: no old folder listings
+            de.schliweb.sambalite.cache.IntelligentCacheManager.invalidateConnectionIfInitialized(
+                connection);
             LogUtils.i("MainViewModel", "Connection saved successfully: " + connection.getName());
             loadConnections(); // Reload the list
           } catch (Exception e) {
@@ -312,6 +315,10 @@ public class MainViewModel extends ViewModel {
         () -> {
           try {
             connectionRepository.deleteConnection(connectionId);
+            SmbConnection deleted = new SmbConnection();
+            deleted.setId(connectionId);
+            de.schliweb.sambalite.cache.IntelligentCacheManager.invalidateConnectionIfInitialized(
+                deleted);
             syncManager.removeConfigsForConnection(connectionId);
             LogUtils.i("MainViewModel", "Connection deleted successfully: " + connectionId);
             loadConnections(); // Reload the list
