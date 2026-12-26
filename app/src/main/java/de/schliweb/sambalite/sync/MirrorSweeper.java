@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Performs the mirror "sweep" phase of a one-way folder sync.
@@ -85,9 +86,32 @@ public class MirrorSweeper {
       @NonNull Set<String> sourcePaths,
       boolean sourceListingComplete,
       @NonNull TargetDeleter deleter) {
+    return sweep(rootUri, sourcePaths, sourceListingComplete, deleter, () -> false);
+  }
+
+  /**
+   * Like {@link #sweep(String, Set, boolean, TargetDeleter)}, but gives up as soon as {@code
+   * stopped} reports true: a stopped run may have cut the source listing short, so nothing more is
+   * deleted.
+   *
+   * @param stopped tells whether the sync run was stopped; asked before the sweep and before each
+   *     deletion
+   */
+  @NonNull
+  public Result sweep(
+      @NonNull String rootUri,
+      @NonNull Set<String> sourcePaths,
+      boolean sourceListingComplete,
+      @NonNull TargetDeleter deleter,
+      @NonNull BooleanSupplier stopped) {
 
     List<FileSyncState> tracked = stateStore.getAllForRoot(rootUri);
     if (tracked == null) tracked = Collections.emptyList();
+
+    if (stopped.getAsBoolean()) {
+      LogUtils.w(TAG, "[MIRROR] Sync was stopped – skipping mirror sweep");
+      return Result.skipped(tracked.size(), "sync stopped");
+    }
 
     if (!sourceListingComplete) {
       LogUtils.w(TAG, "[MIRROR] Source listing incomplete – skipping mirror sweep");
@@ -141,6 +165,10 @@ public class MirrorSweeper {
     int deleted = 0;
     int failed = 0;
     for (FileSyncState st : candidates) {
+      if (stopped.getAsBoolean()) {
+        LogUtils.w(TAG, "[MIRROR] Sync was stopped – leaving the remaining entries alone");
+        break;
+      }
       String rel = normalize(st.relativePath);
       try {
         boolean ok = deleter.deleteOnTarget(rel);

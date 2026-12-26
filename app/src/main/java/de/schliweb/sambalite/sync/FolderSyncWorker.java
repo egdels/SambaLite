@@ -1804,7 +1804,8 @@ public class FolderSyncWorker extends Worker {
     boolean complete;
     try {
       collectLocalPaths(localFolder, "", localPaths);
-      complete = true;
+      // A stop cuts the listing short: what is missing from it must not count as deleted.
+      complete = !isStopped();
     } catch (Exception e) {
       LogUtils.w(TAG, "[MIRROR] Local listing failed: " + e.getMessage());
       complete = false;
@@ -1840,7 +1841,8 @@ public class FolderSyncWorker extends Worker {
               boolean ok = deleteRemoteEntry(share, src);
               if (ok) recorder.log(SyncActionLog.Action.MIRROR_DELETED, relativePath);
               return ok;
-            });
+            },
+            this::isStopped);
     logMirrorResult("LOCAL→REMOTE", result);
 
     // Additional cleanup: untracked empty remote directories that no longer exist in the local
@@ -1982,7 +1984,8 @@ public class FolderSyncWorker extends Worker {
     boolean complete;
     try {
       collectRemotePaths(share, remotePath, "", remotePaths);
-      complete = true;
+      // A stop cuts the listing short: what is missing from it must not count as deleted.
+      complete = !isStopped();
     } catch (Exception e) {
       LogUtils.w(TAG, "[MIRROR] Remote listing failed: " + e.getMessage());
       complete = false;
@@ -2022,7 +2025,8 @@ public class FolderSyncWorker extends Worker {
               boolean ok = deleteLocalEntry(localFolder, relativePath);
               if (ok) recorder.log(SyncActionLog.Action.MIRROR_DELETED, relativePath);
               return ok;
-            });
+            },
+            this::isStopped);
     logMirrorResult("REMOTE→LOCAL", result);
 
     // Additional cleanup: untracked empty directories that no longer exist on the remote source.
