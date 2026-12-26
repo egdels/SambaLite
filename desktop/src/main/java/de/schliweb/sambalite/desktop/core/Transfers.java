@@ -28,7 +28,11 @@ public final class Transfers implements AutoCloseable {
         Remote open(String connection) throws IOException;
     }
 
-    /** How often a transfer is tried by itself before it waits for the user. */
+    /**
+     * How often a transfer is tried by itself before it waits for the user. A server that is not
+     * reached (asleep, switched off, another network) uses up none of these: the transfer waits
+     * for it, asking again every minute at most.
+     */
     public static final int TRIES = 8;
 
     private final Path file;
@@ -36,6 +40,8 @@ public final class Transfers implements AutoCloseable {
     private final int parallel;
     private final Map<String, Transfer> all = new LinkedHashMap<>();
     private final Map<String, Long> notBefore = new HashMap<>();
+    /** How often in a row the server of a transfer was not reached; decides the pause only. */
+    private final Map<String, Integer> unreached = new HashMap<>();
     private final Set<String> running = new HashSet<>();
     private final Set<String> stopping = new HashSet<>();
     private final List<Consumer<Transfer>> listeners = new ArrayList<>();
@@ -350,6 +356,7 @@ public final class Transfers implements AutoCloseable {
             } else if (problem == null) {
                 // done, even when paused at the last moment: the file is all there
                 notBefore.remove(id);
+                unreached.remove(id);
                 change(now.progress(now.size(), now.size()).with(Transfer.State.DONE));
             } else if (stopped || now.state() == Transfer.State.PAUSED) {
                 // stays paused, with its part file to go on from
@@ -360,9 +367,16 @@ public final class Transfers implements AutoCloseable {
                     case UNREACHABLE, TIMEOUT, BUSY, OTHER -> true;
                     default -> false;
                 };
-                int tries = now.attempts() + 1;
                 String details = problem.getMessage() != null ? problem.getMessage() : problem.toString();
-                if (passes && tries < TRIES) {
+                int tries = now.attempts() + 1;
+                if (why == Failure.UNREACHABLE) {
+                    // nothing was tried on the file: it keeps its tries and waits for the server
+                    int times = unreached.merge(id, 1, Integer::sum);
+                    notBefore.put(id, System.currentTimeMillis()
+                            + Math.min(60_000, pause << Math.min(times - 1, 16)));
+                    change(now.failed(Transfer.State.WAITING, why, details, now.attempts()));
+                } else if (passes && tries < TRIES) {
+                    unreached.remove(id);
                     notBefore.put(id, System.currentTimeMillis()
                             + (problem instanceof Copier.Changed ? 0 : Math.min(60_000, pause << (tries - 1))));
                     change(now.failed(Transfer.State.WAITING, why, details, tries));

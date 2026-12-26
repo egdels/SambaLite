@@ -233,6 +233,36 @@ public class TransferTest {
         }
     }
 
+    /** A NAS that sleeps for longer than all tries took: the queue had failed, to be started by hand. */
+    @Test
+    public void aServerThatIsNotReachedUsesUpNoTries() throws Exception {
+        Path data = temporary.newFolder("data").toPath();
+        Files.write(share.resolve("a.bin"), bytes(1000, 15));
+        AtomicInteger asked = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean awake = new java.util.concurrent.atomic.AtomicBoolean();
+        Transfers.Opener asleep = id -> {
+            asked.incrementAndGet();
+            if (!awake.get()) {
+                throw new java.net.ConnectException("asleep");
+            }
+            return remote;
+        };
+        try (Transfers queue = new Transfers(data, asleep, 1)) {
+            queue.pause = 1;
+            queue.start();
+            queue.add(List.of(
+                    Transfer.of("c", false, "a.bin", local.resolve("a.bin").toString(), 1000, false)));
+            Transfer t = queue.all().get(0);
+            until(() -> asked.get() > Transfers.TRIES);
+            Transfer waits = queue.get(t.id());
+            assertEquals(Transfer.State.WAITING, waits.state());
+            assertEquals(Failure.UNREACHABLE, waits.problem());
+            assertEquals(0, waits.attempts());
+            awake.set(true);
+            until(() -> queue.get(t.id()).state() == Transfer.State.DONE);
+        }
+    }
+
     @Test
     public void pausedGoesOnAndCancelledLeavesNothing() throws Exception {
         Path data = temporary.newFolder("data").toPath();
