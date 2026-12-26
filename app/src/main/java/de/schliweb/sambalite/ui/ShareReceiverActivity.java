@@ -14,6 +14,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
@@ -115,10 +116,14 @@ public class ShareReceiverActivity extends AppCompatActivity {
 
       if (Intent.ACTION_SEND.equals(intent.getAction())) {
         Uri uri = getParcelableExtraCompat(intent, Intent.EXTRA_STREAM);
-        if (uri != null) shareUris.add(uri);
+        if (uri != null) addIfShareable(uri);
       } else {
         ArrayList<Uri> uris = getParcelableArrayListExtraCompat(intent, Intent.EXTRA_STREAM);
-        if (uris != null) shareUris.addAll(uris);
+        if (uris != null) {
+          for (Uri uri : uris) {
+            if (uri != null) addIfShareable(uri);
+          }
+        }
       }
 
       // If no stream URI, check for shared text (e.g. from Notes, Chrome)
@@ -149,6 +154,29 @@ public class ShareReceiverActivity extends AppCompatActivity {
 
       showShareDialogOrAskForTarget();
     }
+  }
+
+  private void addIfShareable(@NonNull Uri uri) {
+    if (isShareableUri(uri, getPackageName())) {
+      shareUris.add(uri);
+    } else {
+      LogUtils.w(TAG, "Ignoring shared item that is not another app's content: " + uri.getScheme());
+    }
+  }
+
+  /**
+   * Whether a URI that another app shared may be uploaded: only {@code content://} URIs of other
+   * apps' providers. This activity is exported, so any app can send it an intent. A {@code file://}
+   * path would be read with SambaLite's own rights, and a URI of SambaLite's own providers points
+   * at its own files; either way a hostile app could have SambaLite's private data uploaded.
+   */
+  static boolean isShareableUri(@NonNull Uri uri, @NonNull String ownPackage) {
+    if (!android.content.ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return false;
+    String authority = uri.getAuthority();
+    if (authority == null || authority.isEmpty()) return false;
+    // Drop a "user@" prefix as the system does before resolving the provider
+    authority = authority.substring(authority.lastIndexOf('@') + 1);
+    return !authority.equals(ownPackage) && !authority.startsWith(ownPackage + ".");
   }
 
   /**

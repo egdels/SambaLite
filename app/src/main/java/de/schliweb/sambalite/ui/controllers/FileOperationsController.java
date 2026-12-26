@@ -1168,12 +1168,24 @@ public class FileOperationsController {
     }
     if (result == null) {
       result = uri.getPath();
-      if (result != null) {
-        int cut = result.lastIndexOf('/');
-        if (cut != -1) result = result.substring(cut + 1);
-      }
     }
-    return result;
+    return plainFileName(result);
+  }
+
+  /**
+   * Reduces a name reported by another app's provider to a plain file name. The name becomes part
+   * of the path on the server: with separators or ".." in it, a file could land outside the folder
+   * the user chose.
+   *
+   * @return the last path segment, or {@code null} if nothing usable is left
+   */
+  @Nullable
+  static String plainFileName(@Nullable String name) {
+    if (name == null) return null;
+    int cut = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+    String plain = name.substring(cut + 1).trim();
+    if (plain.isEmpty() || plain.equals(".") || plain.equals("..")) return null;
+    return plain;
   }
 
   private String getDocumentFileName(DocumentFile docFile, String fallback) {
