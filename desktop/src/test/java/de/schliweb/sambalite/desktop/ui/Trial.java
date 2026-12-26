@@ -286,9 +286,13 @@ abstract class Trial {
         if (Platform.isFxApplicationThread()) { // in a dialog: as its own loop of events would
             Object key = new Object();
             long end = System.currentTimeMillis() + 20_000;
+            // The loop is left once only: on a slow machine the timer ticks again before the loop
+            // has ended, and leaving a loop that is no longer running is an error
+            boolean[] left = {false};
             javafx.animation.Timeline poll = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
                     javafx.util.Duration.millis(20), e -> {
-                        if (!window.work.isBusy() || System.currentTimeMillis() > end) {
+                        if (!left[0] && (!window.work.isBusy() || System.currentTimeMillis() > end)) {
+                            left[0] = true;
                             Platform.exitNestedEventLoop(key, null);
                         }
                     }));
