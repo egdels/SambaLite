@@ -275,9 +275,44 @@ public class TransferWorker extends Worker {
     LogUtils.d(TAG, "TransferWorker enqueued (" + policy + " policy)");
   }
 
+  /**
+   * Only one run works on the queue at a time. WorkManager can start a new run while a stopped one
+   * is still stuck in a network call (up to the SMB timeout); the new run would take over the
+   * transfer the old one is working on, and the old one would then mark it failed and delete the
+   * file the new one is writing.
+   */
+  private static final java.util.concurrent.Semaphore QUEUE_RUN =
+      new java.util.concurrent.Semaphore(1);
+
+  /** How long a run waits for the one before it to let go, longer than the SMB timeout. */
+  private static final long QUEUE_RUN_WAIT_SECONDS = 90;
+
   @NonNull
   @Override
   public Result doWork() {
+    boolean acquired = false;
+    try {
+      long deadline =
+          System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(QUEUE_RUN_WAIT_SECONDS);
+      while (!(acquired = QUEUE_RUN.tryAcquire(1, java.util.concurrent.TimeUnit.SECONDS))) {
+        if (isStopped() || System.nanoTime() > deadline) break;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    if (!acquired) {
+      LogUtils.w(TAG, "An earlier transfer run is still busy, trying again later");
+      return Result.retry();
+    }
+    try {
+      return processQueue();
+    } finally {
+      QUEUE_RUN.release();
+    }
+  }
+
+  @NonNull
+  private Result processQueue() {
     LogUtils.i(
         TAG,
         "Starting transfer queue processing (workId="
@@ -646,10 +681,18 @@ public class TransferWorker extends Worker {
       }
       if (!isUpload) {
         discardIncompleteDownload(transfer);
+      } else if (transfer.retryCount + 1 >= transfer.maxRetries
+          && (remoteWriteStartedFor == transfer.id || transfer.bytesTransferred > 0)) {
+        // No further attempt will complete the file on the server: do not leave a truncated one
+        // under the real name
+        discardIncompleteUpload(share, transfer);
       }
       return false;
     }
   }
+
+  /** The upload whose server file was opened for writing in this run, or -1. */
+  private long remoteWriteStartedFor = -1;
 
   /**
    * Removes the local target of a download that did not complete, so no empty or truncated file is
@@ -701,9 +744,10 @@ public class TransferWorker extends Worker {
   }
 
   /**
-   * Deletes the remote file of an upload that the user cancelled while it ran, unless it is
-   * complete. Otherwise a truncated file with the real name stays on the server and looks like a
-   * finished upload. A file it was meant to overwrite is already replaced at this point.
+   * Deletes the remote file of an upload that the user cancelled while it ran, or that failed for
+   * the last time after writing began, unless it is complete. Otherwise a truncated file with the
+   * real name stays on the server and looks like a finished upload. A file it was meant to
+   * overwrite is already replaced at this point.
    */
   private void discardIncompleteUpload(DiskShare share, PendingTransfer transfer) {
     try {
@@ -718,7 +762,7 @@ public class TransferWorker extends Worker {
       share.rm(transfer.remotePath);
       LogUtils.i(
           TAG,
-          "Removed incomplete remote file of cancelled upload "
+          "Removed incomplete remote file of unfinished upload "
               + transfer.displayName
               + " ("
               + remoteSize
@@ -850,6 +894,7 @@ public class TransferWorker extends Worker {
                   : SMB2CreateDisposition.FILE_OVERWRITE_IF,
               null)) {
 
+        remoteWriteStartedFor = transfer.id;
         OutputStream out = remoteFile.getOutputStream(resuming);
 
         if (resuming) {
