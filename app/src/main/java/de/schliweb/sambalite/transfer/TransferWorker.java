@@ -444,7 +444,7 @@ public class TransferWorker extends Worker {
    *
    * @return true if all transfers succeeded, false if any failed
    */
-  private boolean processConnectionBatch(PendingTransferDao dao, SmbConnection connection) {
+  boolean processConnectionBatch(PendingTransferDao dao, SmbConnection connection) {
     List<PendingTransfer> transfers = dao.getPendingForConnection(connection.getId());
     if (transfers.isEmpty()) return true;
 
@@ -545,11 +545,20 @@ public class TransferWorker extends Worker {
       }
     } catch (Exception e) {
       LogUtils.e(TAG, "Connection error for " + connection.getId() + ": " + e.getMessage());
+      // The server is not reachable (WiFi left, NAS asleep): the waiting files were not tried, so
+      // this must not use up their attempts. Three runs in a row would otherwise fail the whole
+      // queue for good within minutes. Anything else (wrong password, share gone) still counts.
+      boolean unreachable = isServerUnreachable(e);
       try {
         for (PendingTransfer t : transfers) {
           String status = dao.getStatus(t.id);
           if ("ACTIVE".equals(status) || "PENDING".equals(status)) {
-            dao.markFailed(t.id, "Connection error: " + e.getMessage(), System.currentTimeMillis());
+            String error = "Connection error: " + e.getMessage();
+            if (unreachable && "PENDING".equals(status)) {
+              dao.markWaitingForConnection(t.id, error, System.currentTimeMillis());
+              continue;
+            }
+            dao.markFailed(t.id, error, System.currentTimeMillis());
             if ("ACTIVE".equals(status)) {
               discardIncompleteDownload(t);
             }
@@ -562,6 +571,25 @@ public class TransferWorker extends Worker {
     }
 
     return allSuccess;
+  }
+
+  /**
+   * Whether the error means that the server could not be reached at all, as opposed to an answer
+   * from the server (wrong password, share not found), going by the types in the cause chain.
+   */
+  static boolean isServerUnreachable(@Nullable Throwable error) {
+    Throwable t = error;
+    for (int depth = 0; t != null && depth < 10; depth++) {
+      if (t instanceof java.net.SocketException // includes ConnectException, NoRouteToHost
+          || t instanceof java.net.SocketTimeoutException
+          || t instanceof java.net.UnknownHostException
+          || t instanceof java.util.concurrent.TimeoutException
+          || t instanceof com.hierynomus.protocol.transport.TransportException) {
+        return true;
+      }
+      t = t.getCause();
+    }
+    return false;
   }
 
   /**

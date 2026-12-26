@@ -160,6 +160,15 @@ public interface PendingTransferDao {
   void markFailed(long id, @NonNull String error, long now);
 
   /**
+   * Puts a transfer back in the queue because the server could not be reached, without using up one
+   * of its attempts: the transfer itself has not been tried.
+   */
+  @Query(
+      "UPDATE pending_transfer SET status = 'PENDING', last_error = :error, updated_at = :now"
+          + " WHERE id = :id AND status IN ('ACTIVE', 'PENDING')")
+  void markWaitingForConnection(long id, @NonNull String error, long now);
+
+  /**
    * Marks a transfer as failed without further automatic retries: the retry count is set to the
    * maximum so the worker skips it. A manual retry from the queue UI resets the count and is still
    * possible. Used when the cause cannot heal by itself, such as a lost SAF grant on the source.
