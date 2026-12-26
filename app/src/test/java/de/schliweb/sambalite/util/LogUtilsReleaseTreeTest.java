@@ -37,7 +37,7 @@ public class LogUtilsReleaseTreeTest {
     String longMsg = sb.toString();
 
     // Should not throw
-    LogUtils.i("TestTag", longMsg);
+    LogUtils.w("TestTag", longMsg);
 
     // Verify logs were emitted and chunked (at least > 1 entry)
     // Note: We cannot guarantee exact chunk count here, but should be multiple
@@ -55,5 +55,22 @@ public class LogUtilsReleaseTreeTest {
     // At least one log entry should be present
     boolean any = ShadowLog.getLogs().stream().anyMatch(e -> "TestTag2".equals(e.tag));
     assertTrue(any);
+  }
+
+  /** INFO lines name files, servers and local paths: not in the log of a release build. */
+  @Test
+  public void infoAndBelow_areNotLogged_warningsAre() {
+    // Asked of the tree itself: the app under test also plants a debug tree, which logs all
+    LogUtils.ReleaseTree tree = new LogUtils.ReleaseTree();
+    tree.log(android.util.Log.INFO, "TestTag3", "Upload starting: file=Steuer 2025.pdf", null);
+    tree.log(android.util.Log.DEBUG, "TestTag3", "debug", null);
+    tree.log(android.util.Log.WARN, "TestTag3", "warning", null);
+
+    java.util.Set<String> messages =
+        ShadowLog.getLogs().stream()
+            .filter(e -> "TestTag3".equals(e.tag))
+            .map(e -> e.msg)
+            .collect(java.util.stream.Collectors.toSet());
+    assertEquals(java.util.Collections.singleton("warning"), messages);
   }
 }

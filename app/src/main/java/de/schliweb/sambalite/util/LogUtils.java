@@ -169,8 +169,9 @@ public class LogUtils {
   static class ReleaseTree extends Timber.Tree {
     @Override
     protected void log(int priority, String tag, String message, Throwable t) {
-      // Only log warnings and errors in release builds
-      if (priority < Log.INFO) {
+      // Only log warnings and errors in release builds. INFO lines name files, servers and local
+      // paths; they would end up in every bug report taken on the device.
+      if (priority < Log.WARN) {
         return;
       }
 

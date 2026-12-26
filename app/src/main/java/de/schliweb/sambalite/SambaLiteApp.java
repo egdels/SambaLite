@@ -154,15 +154,13 @@ public class SambaLiteApp extends Application implements Configuration.Provider 
             @Override
             public void onAppMovedToBackground() {
               LogUtils.i(
-                  "SambaLiteApp",
-                  "Eva's app moved to background - SMB connections may be affected");
+                  "SambaLiteApp", "App moved to background - SMB connections may be affected");
               // SMB connections will be automatically recreated on next use
             }
 
             @Override
             public void onAppMovedToForeground() {
-              LogUtils.i(
-                  "SambaLiteApp", "Eva's app moved to foreground - ready for SMB operations");
+              LogUtils.i("SambaLiteApp", "App moved to foreground - ready for SMB operations");
               // Connections will be automatically restored when needed
 
               // Clean up expired and oversized open-file cache entries
