@@ -320,6 +320,73 @@ public class SmbFileStreamTimeoutTest {
     verify(share, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
   }
 
+  /**
+   * The handle is released just when a read has made its last check and still holds the handle's
+   * lock: releaseHandle() cannot clean up then and leaves it to the reader, who has to look again.
+   * Else nobody closes the file, and the share stays counted as in use.
+   */
+  @Test(timeout = 30_000)
+  public void handleReleasedAfterAReadsLastCheck_isClosedByTheReader() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("race-conn");
+    java.util.concurrent.atomic.AtomicReference<SmbFileStream> streamRef =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.atomic.AtomicBoolean armed = new java.util.concurrent.atomic.AtomicBoolean();
+    AtomicInteger steppedIn = new AtomicInteger();
+    streamReadExecutor =
+        new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<Runnable>());
+    SmbRepositoryImpl repository =
+        new SmbRepositoryImpl(mock(BackgroundSmbManager.class), streamReadExecutor) {
+          @Override
+          java.util.concurrent.locks.ReentrantLock newStreamHandleLock() {
+            return new java.util.concurrent.locks.ReentrantLock() {
+              private static final long serialVersionUID = 1L;
+
+              @Override
+              public void unlock() {
+                if (armed.compareAndSet(true, false)) {
+                  // another thread, as the idle watcher is: it finds the lock held
+                  Thread releaser = new Thread(() -> streamRef.get().releaseHandle(), "releaser");
+                  releaser.start();
+                  try {
+                    releaser.join();
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                  steppedIn.incrementAndGet();
+                }
+                super.unlock();
+              }
+            };
+          }
+        };
+
+    File file = mock(File.class);
+    stubFileInfo(file);
+    when(file.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
+        .thenAnswer(invocation -> invocation.getArgument(3));
+    DiskShare share = mock(DiskShare.class);
+    when(share.isConnected()).thenReturn(true);
+    when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(file);
+    SmbRepositoryImpl.CachedShare cached = putCachedShare(repository, connection, share);
+
+    SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
+    streamRef.set(stream);
+    assertEquals("the open stream uses the share", 1, cached.activeOperations.get());
+
+    armed.set(true);
+    assertEquals(8, stream.read(0, new byte[8], 8));
+    // the worker cleans up after it has handed over the result
+    streamReadExecutor.shutdown();
+    assertTrue(streamReadExecutor.awaitTermination(5, TimeUnit.SECONDS));
+
+    assertEquals("the release came while the read held the lock", 1, steppedIn.get());
+    verify(file, times(1)).close();
+    assertEquals("the share is not left in use", 0, cached.activeOperations.get());
+    stream.close();
+    verify(file, times(1)).close();
+  }
+
   private static byte[] filled(byte value, int length) {
     byte[] bytes = new byte[length];
     Arrays.fill(bytes, value);
@@ -335,7 +402,7 @@ public class SmbFileStreamTimeoutTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static void putCachedShare(
+  private static SmbRepositoryImpl.CachedShare putCachedShare(
       SmbRepositoryImpl repository, SmbConnection connection, DiskShare share) throws Exception {
     Field cacheField = SmbRepositoryImpl.class.getDeclaredField("sessionCache");
     cacheField.setAccessible(true);
@@ -345,5 +412,6 @@ public class SmbFileStreamTimeoutTest {
         new SmbRepositoryImpl.CachedShare(
             null, null, share, SmbRepositoryImpl.sessionSettings(connection));
     cache.put(connection.getId(), cached);
+    return cached;
   }
 }

@@ -1712,7 +1712,7 @@ public class SmbRepositoryImpl implements SmbRepository {
     private final class StreamHandle {
       final File file;
       final CachedShare cached;
-      final ReentrantLock ioLock = new ReentrantLock();
+      final ReentrantLock ioLock = newStreamHandleLock();
       boolean detached;
       private boolean cleaned;
       private boolean retired;
@@ -1749,6 +1749,14 @@ public class SmbRepositoryImpl implements SmbRepository {
         releaseCachedShare(cached);
       }
     }
+  }
+
+  /**
+   * The lock that guards the reads on one stream handle. A method of its own so that a test can
+   * step in between a reader's last check and its unlocking.
+   */
+  ReentrantLock newStreamHandleLock() {
+    return new ReentrantLock();
   }
 
   static final class StreamClosedException extends Exception {}
