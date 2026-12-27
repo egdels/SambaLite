@@ -2546,7 +2546,11 @@ public class FileBrowserActivity extends AppCompatActivity
         new MediaStreamManager.StartCallback() {
           @Override
           public void onReady(@NonNull Uri uri, @NonNull String mimeType) {
-            if (isFinishing()) return;
+            if (!preparingStream || isFinishing()) {
+              // Cancel was tapped after preparation finished but before this callback ran.
+              mediaStreamManager.closeStream(uri);
+              return;
+            }
             preparingStream = false;
             progressController.hideDetailedProgressDialog();
             Context openerContext =

@@ -121,6 +121,18 @@ public class MediaStreamManager {
     }
   }
 
+  /** Closes the active stream if it still belongs to the given URI. */
+  public void closeStream(@NonNull Uri uri) {
+    Session session;
+    synchronized (lock) {
+      if (activeSession == null || !activeSession.uri.equals(uri)) {
+        return;
+      }
+      session = activeSession;
+    }
+    closeSession(session);
+  }
+
   /**
    * Closes all streams and stops accepting new ones. Primarily used when the app exits and in
    * tests.

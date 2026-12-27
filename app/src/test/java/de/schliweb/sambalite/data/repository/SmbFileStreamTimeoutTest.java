@@ -19,6 +19,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.hierynomus.msfscc.fileinformation.FileAllInformation;
@@ -33,14 +35,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 /**
- * Tests the deadline and handle abandonment of long-lived SMB streams without a real server.
+ * Tests short reads, deadlines and handle abandonment of long-lived SMB streams without a real
+ * server.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -48,14 +55,87 @@ public class SmbFileStreamTimeoutTest {
 
   private static final byte[] CONTENT = "0123456789abcdef".getBytes(StandardCharsets.UTF_8);
 
+  private ThreadPoolExecutor streamReadExecutor;
+
+  @After
+  public void tearDown() {
+    if (streamReadExecutor != null) {
+      streamReadExecutor.shutdownNow();
+    }
+  }
+
+  private SmbRepositoryImpl repository(CountDownLatch readDone) {
+    streamReadExecutor =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            0,
+            TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<Runnable>()) {
+          @Override
+          protected void afterExecute(Runnable r, Throwable t) {
+            super.afterExecute(r, t);
+            if (readDone != null) {
+              readDone.countDown();
+            }
+          }
+        };
+    return new SmbRepositoryImpl(mock(BackgroundSmbManager.class), streamReadExecutor);
+  }
+
   @Test(timeout = 30_000)
-  public void timedOutRead_doesNotTouchCallerBufferAndNextReadUsesFreshHandle() throws Exception {
+  public void shortReads_areLoopedUntilRequestedBytesOrEof() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("short-read-conn");
+    SmbRepositoryImpl repository = repository(null);
+
+    File shortFile = mock(File.class);
+    stubFileInfo(shortFile);
+    when(shortFile.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
+        .thenAnswer(
+            invocation -> {
+              byte[] workerBuffer = invocation.getArgument(0);
+              long offset = invocation.getArgument(1);
+              int bufferOffset = invocation.getArgument(2);
+              int length = invocation.getArgument(3);
+              if (offset >= CONTENT.length) {
+                return -1;
+              }
+              int count =
+                  (int)
+                      Math.min(
+                          Math.min(3L, (long) length),
+                          CONTENT.length - offset);
+              System.arraycopy(CONTENT, (int) offset, workerBuffer, bufferOffset, count);
+              return count;
+            });
+
+    DiskShare share = mock(DiskShare.class);
+    when(share.isConnected()).thenReturn(true);
+    when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(shortFile);
+    putCachedShare(repository, connection, share);
+
+    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+      byte[] first = new byte[10];
+      assertEquals(10, stream.read(0, first, first.length));
+      assertArrayEquals(Arrays.copyOfRange(CONTENT, 0, 10), first);
+
+      byte[] tail = new byte[8];
+      assertEquals(4, stream.read(12, tail, tail.length));
+      assertArrayEquals(Arrays.copyOfRange(CONTENT, 12, 16), Arrays.copyOf(tail, 4));
+
+      assertEquals(0, stream.read(CONTENT.length, tail, tail.length));
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void timedOutRead_blocksFurtherReadsAndKeepsHandle() throws Exception {
     SmbConnection connection = new SmbConnection();
     connection.setId("timeout-conn");
-    SmbRepositoryImpl repository = new SmbRepositoryImpl(mock(BackgroundSmbManager.class));
+    CountDownLatch readDone = new CountDownLatch(1);
+    SmbRepositoryImpl repository = repository(readDone);
 
     CountDownLatch releaseStuckRead = new CountDownLatch(1);
-    CountDownLatch stuckReadFinished = new CountDownLatch(1);
     File stuckFile = mock(File.class);
     stubFileInfo(stuckFile);
     doAnswer(
@@ -63,26 +143,20 @@ public class SmbFileStreamTimeoutTest {
               releaseStuckRead.await();
               byte[] workerBuffer = invocation.getArgument(0);
               long offset = invocation.getArgument(1);
+              int bufferOffset = invocation.getArgument(2);
               int length = invocation.getArgument(3);
               for (int i = 0; i < length; i++) {
-                workerBuffer[i] = CONTENT[(int) (offset + i)];
+                workerBuffer[bufferOffset + i] = CONTENT[(int) (offset + i)];
               }
               return length;
             })
         .when(stuckFile)
         .read(any(byte[].class), anyLong(), anyInt(), anyInt());
-    doAnswer(
-            invocation -> {
-              stuckReadFinished.countDown();
-              return null;
-            })
-        .when(stuckFile)
-        .close();
 
-    DiskShare firstShare = mock(DiskShare.class);
-    when(firstShare.isConnected()).thenReturn(true);
-    when(firstShare.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(stuckFile);
-    putCachedShare(repository, connection, firstShare);
+    DiskShare share = mock(DiskShare.class);
+    when(share.isConnected()).thenReturn(true);
+    when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(stuckFile);
+    putCachedShare(repository, connection, share);
 
     SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
     byte[] callerBuffer = new byte[16];
@@ -101,30 +175,93 @@ public class SmbFileStreamTimeoutTest {
         filled((byte) 0x7f, 16),
         callerBuffer);
 
-    // Simulate a fresh connection after the stuck one was dropped, then let the old read return.
-    File freshFile = mock(File.class);
-    stubFileInfo(freshFile);
-    when(freshFile.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
+    // The abandoned worker is still stuck in read(): a new read must fail at once and not open
+    // another connection.
+    try {
+      stream.read(0, new byte[8], 8);
+      fail("a further read must fail while the abandoned read is still running");
+    } catch (IOException expected) {
+      assertTrue(expected.getMessage().contains("did not finish in time"));
+    }
+    verify(share, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
+
+    releaseStuckRead.countDown();
+    assertTrue("abandoned read worker must finish", readDone.await(5, TimeUnit.SECONDS));
+
+    // The handle survived the timeout and is reused by the next read.
+    byte[] nextBuffer = new byte[6];
+    assertEquals(6, stream.read(2, nextBuffer, nextBuffer.length));
+    assertArrayEquals("234567".getBytes(StandardCharsets.UTF_8), nextBuffer);
+    verify(share, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
+    stream.close();
+  }
+
+  @Test(timeout = 30_000)
+  public void timedOutOpen_keepsOpenedHandleAndBlocksFurtherReads() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("slow-open-conn");
+    CountDownLatch firstReadDone = new CountDownLatch(1);
+    SmbRepositoryImpl repository = repository(firstReadDone);
+
+    File initialFile = mock(File.class);
+    stubFileInfo(initialFile);
+    File slowlyOpenedFile = mock(File.class);
+    stubFileInfo(slowlyOpenedFile);
+    when(slowlyOpenedFile.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
         .thenAnswer(
             invocation -> {
               byte[] workerBuffer = invocation.getArgument(0);
               long offset = invocation.getArgument(1);
+              int bufferOffset = invocation.getArgument(2);
               int length = invocation.getArgument(3);
-              System.arraycopy(CONTENT, (int) offset, workerBuffer, 0, length);
+              System.arraycopy(CONTENT, (int) offset, workerBuffer, bufferOffset, length);
               return length;
             });
-    DiskShare freshShare = mock(DiskShare.class);
-    when(freshShare.isConnected()).thenReturn(true);
-    when(freshShare.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(freshFile);
-    putCachedShare(repository, connection, freshShare);
 
-    // The stalled worker still holds the old handle; the next read must not wait for it.
+    CountDownLatch openStarted = new CountDownLatch(1);
+    CountDownLatch allowOpen = new CountDownLatch(1);
+    AtomicInteger openCalls = new AtomicInteger();
+    DiskShare share = mock(DiskShare.class);
+    when(share.isConnected()).thenReturn(true);
+    when(share.openFile(anyString(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              if (openCalls.incrementAndGet() == 1) {
+                return initialFile;
+              }
+              openStarted.countDown();
+              assertTrue(allowOpen.await(30, TimeUnit.SECONDS));
+              return slowlyOpenedFile;
+            });
+    putCachedShare(repository, connection, share);
+
+    SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
+    stream.releaseHandle();
+
+    try {
+      stream.read(0, new byte[8], 8);
+      fail("slow reopen must time out");
+    } catch (IOException expected) {
+      assertTrue(expected.getMessage().contains("timed out"));
+    }
+    assertTrue(openStarted.await(5, TimeUnit.SECONDS));
+
+    try {
+      stream.read(0, new byte[8], 8);
+      fail("a further read must fail while the abandoned open is still running");
+    } catch (IOException expected) {
+      assertTrue(expected.getMessage().contains("did not finish in time"));
+    }
+    assertEquals(2, openCalls.get());
+
+    allowOpen.countDown();
+    assertTrue("abandoned open worker must finish", firstReadDone.await(5, TimeUnit.SECONDS));
+
+    // The handle that finished opening after the deadline is kept for the next read.
     byte[] nextBuffer = new byte[8];
-    assertEquals(8, stream.read(0, nextBuffer, 8));
+    assertEquals(8, stream.read(0, nextBuffer, nextBuffer.length));
     assertArrayEquals("01234567".getBytes(StandardCharsets.UTF_8), nextBuffer);
-
-    releaseStuckRead.countDown();
-    assertTrue(stuckReadFinished.await(5, TimeUnit.SECONDS));
+    assertEquals("next read must reuse the kept handle", 2, openCalls.get());
     stream.close();
   }
 

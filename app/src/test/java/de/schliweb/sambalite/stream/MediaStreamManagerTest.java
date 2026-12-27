@@ -196,6 +196,25 @@ public class MediaStreamManagerTest {
   }
 
   @Test
+  public void closeStream_closesOnlyMatchingActiveStream() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    FakeSmbFileStream fakeStream = new FakeSmbFileStream(CONTENT);
+    when(repository.openFileStream(any(), anyString())).thenReturn(fakeStream);
+    MediaStreamManager manager = directManager(repository);
+
+    Result result = startAndWait(manager, connection());
+    String token = MediaStreamProvider.tokenFromUri(result.uri);
+
+    manager.closeStream(Uri.parse("content://example/video/other/name.mp4"));
+    assertNotNull(manager.getStream(token));
+    assertFalse(fakeStream.closed.get());
+
+    manager.closeStream(result.uri);
+    assertNull(manager.getStream(token));
+    assertTrue(fakeStream.closed.get());
+  }
+
+  @Test
   public void startStream_reportsOpenFailure() throws Exception {
     SmbRepository repository = mock(SmbRepository.class);
     when(repository.openFileStream(any(), anyString()))
