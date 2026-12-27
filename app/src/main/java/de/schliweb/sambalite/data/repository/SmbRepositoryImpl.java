@@ -65,6 +65,7 @@ public class SmbRepositoryImpl implements SmbRepository {
   // Long-lived streaming reads fail after one retry or a total deadline, whichever comes first.
   private static final int MAX_STREAM_READ_ATTEMPTS = 2;
   private static final long STREAM_READ_DEADLINE_MS = 12_000L;
+  private static final int MAX_STREAM_OPEN_ATTEMPTS = 2;
   static final ExecutorService STREAM_READ_EXECUTOR =
       Executors.newCachedThreadPool(
           r -> {
@@ -1254,14 +1255,24 @@ public class SmbRepositoryImpl implements SmbRepository {
   public @NonNull SmbFileStream openFileStream(
       @NonNull SmbConnection connection, @NonNull String remotePath) throws Exception {
     String filePath = getPathWithoutShare(remotePath);
-    SmbFileStreamImpl stream = new SmbFileStreamImpl(connection, cacheKey(connection), filePath);
-    try {
-      stream.ensureOpen();
-      stream.readInitialSize();
-      return stream;
-    } catch (Exception e) {
-      stream.close();
-      throw new IOException("Failed to open SMB stream", e);
+    // A cached share may look connected while its connection is dead, as after a change of
+    // network: the failed open retires it, and one more try opens on a new connection. An answer
+    // of the server's (not found, access denied) is final.
+    for (int attempt = 1; ; attempt++) {
+      SmbFileStreamImpl stream = new SmbFileStreamImpl(connection, cacheKey(connection), filePath);
+      try {
+        stream.ensureOpen();
+        stream.readInitialSize();
+        return stream;
+      } catch (Exception e) {
+        stream.close();
+        if (attempt >= MAX_STREAM_OPEN_ATTEMPTS || leavesSessionUsable(e)) {
+          throw new IOException("Failed to open SMB stream", e);
+        }
+        LogUtils.w(
+            "SmbRepositoryImpl",
+            "Stream open failed, trying a new connection: " + e.getClass().getSimpleName());
+      }
     }
   }
 
@@ -1573,7 +1584,7 @@ public class SmbRepositoryImpl implements SmbRepository {
         return total;
       } finally {
         handle.ioLock.unlock();
-        if (cleanup) {
+        if (cleanup || detachedMeanwhile(handle)) {
           handle.cleanup(retire);
         }
       }
@@ -1625,9 +1636,20 @@ public class SmbRepositoryImpl implements SmbRepository {
         }
       } finally {
         handle.ioLock.unlock();
-        if (cleanup) {
+        if (cleanup || detachedMeanwhile(handle)) {
           handle.cleanup(retire);
         }
+      }
+    }
+
+    /**
+     * Whether the handle was taken from the stream while this thread held its lock: close() and
+     * releaseHandle() leave the cleanup to the holder then, who may have made its last check
+     * before. Asked after unlocking, so that one of the two always cleans up.
+     */
+    private boolean detachedMeanwhile(StreamHandle handle) {
+      synchronized (stateLock) {
+        return handle.detached;
       }
     }
 

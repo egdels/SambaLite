@@ -2556,6 +2556,8 @@ public class FileBrowserActivity extends AppCompatActivity
             Context openerContext =
                 isDestroyed() ? getApplicationContext() : FileBrowserActivity.this;
             if (!FileOpener.openUri(openerContext, uri, mimeType)) {
+              // Nobody will read it: do not keep the file open on the server
+              mediaStreamManager.closeStream(uri);
               if (!isDestroyed()) {
                 progressController.showError(
                     file.getName(), getString(R.string.no_app_to_open_file));

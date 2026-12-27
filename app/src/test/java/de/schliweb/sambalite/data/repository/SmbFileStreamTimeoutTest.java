@@ -265,6 +265,61 @@ public class SmbFileStreamTimeoutTest {
     stream.close();
   }
 
+  @Test(timeout = 30_000)
+  public void staleShare_openIsTriedOnceMoreOnANewConnection() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("stale-conn");
+    SmbRepositoryImpl repository = repository(null);
+
+    File file = mock(File.class);
+    stubFileInfo(file);
+    DiskShare fresh = mock(DiskShare.class);
+    when(fresh.isConnected()).thenReturn(true);
+    when(fresh.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(file);
+
+    // Looks connected, but its connection is dead: the open fails in the transport. The share
+    // that a reconnect would bring is put into the cache at that moment.
+    DiskShare stale = mock(DiskShare.class);
+    when(stale.isConnected()).thenReturn(true);
+    when(stale.openFile(anyString(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              putCachedShare(repository, connection, fresh);
+              throw new com.hierynomus.smbj.common.SMBRuntimeException(
+                  new com.hierynomus.protocol.transport.TransportException("Broken pipe"));
+            });
+    putCachedShare(repository, connection, stale);
+
+    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+      assertEquals(CONTENT.length, stream.getSize());
+    }
+    verify(stale, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
+    verify(fresh, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
+  }
+
+  @Test(timeout = 30_000)
+  public void anAnswerOfTheServers_isNotTriedAgain() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("denied-conn");
+    SmbRepositoryImpl repository = repository(null);
+
+    com.hierynomus.mssmb2.SMBApiException denied =
+        mock(com.hierynomus.mssmb2.SMBApiException.class);
+    when(denied.getStatus()).thenReturn(com.hierynomus.mserref.NtStatus.STATUS_ACCESS_DENIED);
+    DiskShare share = mock(DiskShare.class);
+    when(share.isConnected()).thenReturn(true);
+    when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenThrow(denied);
+    putCachedShare(repository, connection, share);
+
+    try {
+      repository.openFileStream(connection, "clip.mp4");
+      fail("an open that the server refuses must fail");
+    } catch (IOException expected) {
+      assertTrue(expected.getCause() == denied);
+    }
+    verify(share, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
+  }
+
   private static byte[] filled(byte value, int length) {
     byte[] bytes = new byte[length];
     Arrays.fill(bytes, value);
