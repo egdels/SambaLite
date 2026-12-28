@@ -1266,6 +1266,16 @@ public class SmbRepositoryImpl implements SmbRepository {
   @Override
   public @NonNull SmbFileStream openFileStream(
       @NonNull SmbConnection connection, @NonNull String remotePath) throws Exception {
+    return new ReadAheadFileStream(
+        openRawFileStream(connection, remotePath),
+        ReadAheadFileStream.defaultAhead(),
+        streamReadDeadlineMs);
+  }
+
+  /** Opens the stream whose every read is one request to the server, without reading ahead. */
+  @NonNull
+  SmbFileStream openRawFileStream(@NonNull SmbConnection connection, @NonNull String remotePath)
+      throws Exception {
     String filePath = getPathWithoutShare(remotePath);
     // A cached share may look connected while its connection is dead, as after a change of
     // network: the failed open retires it, and one more try opens on a new connection. An answer

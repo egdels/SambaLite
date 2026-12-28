@@ -121,7 +121,7 @@ public class SmbFileStreamTimeoutTest {
     when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(shortFile);
     putCachedShare(repository, connection, share);
 
-    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+    try (SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4")) {
       byte[] first = new byte[10];
       assertEquals(10, stream.read(0, first, first.length));
       assertArrayEquals(Arrays.copyOfRange(CONTENT, 0, 10), first);
@@ -164,7 +164,7 @@ public class SmbFileStreamTimeoutTest {
     when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(stuckFile);
     putCachedShare(repository, connection, share);
 
-    SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
+    SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4");
     byte[] callerBuffer = new byte[16];
     Arrays.fill(callerBuffer, (byte) 0x7f);
     long started = System.nanoTime();
@@ -241,7 +241,7 @@ public class SmbFileStreamTimeoutTest {
             });
     putCachedShare(repository, connection, share);
 
-    SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
+    SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4");
     stream.releaseHandle();
 
     try {
@@ -296,7 +296,7 @@ public class SmbFileStreamTimeoutTest {
             });
     putCachedShare(repository, connection, stale);
 
-    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+    try (SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4")) {
       assertEquals(CONTENT.length, stream.getSize());
     }
     verify(stale, times(1)).openFile(anyString(), any(), any(), any(), any(), any());
@@ -338,7 +338,7 @@ public class SmbFileStreamTimeoutTest {
     when(lost.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(broken);
     putCachedShare(repository, connection, lost);
 
-    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+    try (SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4")) {
       // The server can be reached again a good second later: two attempts are not enough
       Thread network =
           new Thread(
@@ -373,7 +373,7 @@ public class SmbFileStreamTimeoutTest {
     putCachedShare(repository, connection, share);
 
     try {
-      repository.openFileStream(connection, "clip.mp4");
+      repository.openRawFileStream(connection, "clip.mp4");
       fail("an open that the server refuses must fail");
     } catch (IOException expected) {
       assertTrue(expected.getCause() == denied);
@@ -431,7 +431,7 @@ public class SmbFileStreamTimeoutTest {
     when(share.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(file);
     SmbRepositoryImpl.CachedShare cached = putCachedShare(repository, connection, share);
 
-    SmbFileStream stream = repository.openFileStream(connection, "clip.mp4");
+    SmbFileStream stream = repository.openRawFileStream(connection, "clip.mp4");
     streamRef.set(stream);
     assertEquals("the open stream uses the share", 1, cached.activeOperations.get());
 
