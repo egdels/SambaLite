@@ -2,10 +2,9 @@
 
 *Dedicated to my wife Eva, who inspired this project with her need to organize her files.*
 
-SambaLite is a lightweight, modern, and open-source Android client for SMB/CIFS shares (Samba). It provides a minimalistic, reliable, and secure tool for accessing SMB shares on local networks without unnecessary features, ads, or bloat.
+SambaLite is a lightweight, modern, and open-source Android client for SMB/CIFS shares. It provides a minimalistic, reliable, and secure tool for accessing SMB shares on local networks without unnecessary features, ads, or bloat.
 
-**Note:** SambaLite is an independent open-source project and is not affiliated with the official [Samba Project](https://www.samba.org/) or SerNet.  
-The name refers solely to the supported SMB/CIFS network protocols.
+**Note:** SambaLite is an independent open-source project and is not affiliated with the official [Samba Project](https://www.samba.org/) or SerNet.
 
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
      alt="Get it on F-Droid"
@@ -148,7 +147,7 @@ The Android app uses the SMBJ library (com.hierynomus:smbj), version 0.15.0, for
 SMBJ is licensed under the Apache License, Version 2.0.
 For more information, see: https://github.com/hierynomus/smbj
 
-Copyright (c) 2016-2024 Michael N. Heronimus
+Copyright (C)2016 - SMBJ Contributors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

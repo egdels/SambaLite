@@ -1,4 +1,4 @@
-SambaLite is a lightweight, modern, and open-source Android client for SMB/CIFS shares (Samba).
+SambaLite is a lightweight, modern, and open-source Android client for SMB/CIFS shares.
 It is designed as a minimalist, reliable, and secure tool for accessing SMB shares on your local network – without ads, tracking, or unnecessary features.
 
 SambaLite is a file client, not a system-level filesystem. It focuses on accessing and transferring files, not on providing a mounted network drive.
