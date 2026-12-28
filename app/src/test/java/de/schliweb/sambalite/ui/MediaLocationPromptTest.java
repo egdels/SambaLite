@@ -50,6 +50,36 @@ public class MediaLocationPromptTest {
     app.getSharedPreferences("media_location", Context.MODE_PRIVATE).edit().clear().commit();
   }
 
+  private final List<ActivityController<?>> started = new java.util.ArrayList<>();
+
+  /** Starts an activity that is destroyed after the test, so that its window is released. */
+  private <T extends android.app.Activity> ActivityController<T> start(Class<T> type) {
+    ActivityController<T> controller = Robolectric.buildActivity(type);
+    started.add(controller);
+    return controller.setup();
+  }
+
+  @org.junit.After
+  public void tearDown() {
+    for (ActivityController<?> controller : started) {
+      controller.pause().stop().destroy();
+    }
+    ShadowLooper.idleMainLooper();
+    // The window of an activity replaced by recreate() and those of open dialogs stay attached
+    Object windows =
+        org.robolectric.util.ReflectionHelpers.callStaticMethod(
+            org.robolectric.util.ReflectionHelpers.loadClass(
+                getClass().getClassLoader(), "android.view.WindowManagerGlobal"),
+            "getInstance");
+    org.robolectric.util.ReflectionHelpers.callInstanceMethod(
+        windows,
+        "closeAll",
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.os.IBinder.class, null),
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, null),
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, null));
+    ShadowLooper.idleMainLooper();
+  }
+
   private static SyncConfig sync(SyncDirection direction) {
     SyncConfig c = new SyncConfig();
     c.setDirection(direction);
@@ -114,7 +144,7 @@ public class MediaLocationPromptTest {
   public void withNothingToAskTheActionRunsAtOnce() {
     Host.answered.clear();
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION);
-    Host host = Robolectric.buildActivity(Host.class).setup().get();
+    Host host = start(Host.class).get();
 
     host.prompt.askOnce("upload", args("a"));
 
@@ -124,7 +154,7 @@ public class MediaLocationPromptTest {
   @Test
   public void notNowGoesOnWithTheUploadAndIsNotAskedAgain() {
     Host.answered.clear();
-    Host host = Robolectric.buildActivity(Host.class).setup().get();
+    Host host = start(Host.class).get();
 
     host.prompt.askOnce("upload", args("a"));
     assertTrue(Host.answered.isEmpty());
@@ -138,7 +168,7 @@ public class MediaLocationPromptTest {
   @Test
   public void aFinishingActivityGoesOnWithoutAskingOrLooping() {
     Host.answered.clear();
-    Host host = Robolectric.buildActivity(Host.class).setup().get();
+    Host host = start(Host.class).get();
     host.finish();
 
     host.prompt.askOnce("sync", args("s"));
@@ -149,7 +179,7 @@ public class MediaLocationPromptTest {
   @Test
   public void theQuestionAndItsActionSurviveARotatedScreen() {
     Host.answered.clear();
-    ActivityController<Host> controller = Robolectric.buildActivity(Host.class).setup();
+    ActivityController<Host> controller = start(Host.class);
     controller.get().prompt.askOnce("sync", args("s"));
     ShadowLooper.idleMainLooper();
 
@@ -166,7 +196,7 @@ public class MediaLocationPromptTest {
   @Test
   public void theAnswerOfAndroidsQuestionReachesTheNewActivity() {
     Host.answered.clear();
-    ActivityController<Host> controller = Robolectric.buildActivity(Host.class).setup();
+    ActivityController<Host> controller = start(Host.class);
     controller.get().prompt.askOnce("sync", args("s"));
     shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
     ShadowLooper.idleMainLooper();
@@ -213,7 +243,7 @@ public class MediaLocationPromptTest {
   @Test
   public void anActivityAskingWhileCreatedAsksOnceAfterANewInstance() {
     Host.answered.clear();
-    ActivityController<AskingHost> controller = Robolectric.buildActivity(AskingHost.class).setup();
+    ActivityController<AskingHost> controller = start(AskingHost.class);
     assertEquals(1, openDialogs());
 
     controller.recreate();
@@ -228,7 +258,7 @@ public class MediaLocationPromptTest {
   @Test
   public void theAnswerAfterANewInstanceOfAnAskingActivityRunsTheActionOnce() {
     Host.answered.clear();
-    ActivityController<AskingHost> controller = Robolectric.buildActivity(AskingHost.class).setup();
+    ActivityController<AskingHost> controller = start(AskingHost.class);
     shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
     ShadowLooper.idleMainLooper();
     int requestCode = shadowOf(controller.get()).getLastRequestedPermission().requestCode;
@@ -283,7 +313,7 @@ public class MediaLocationPromptTest {
   @Test
   public void aHeldQuestionWaitsUntilTheActivityIsReady() {
     Host.answered.clear();
-    ActivityController<HoldingHost> controller = Robolectric.buildActivity(HoldingHost.class).setup();
+    ActivityController<HoldingHost> controller = start(HoldingHost.class);
     controller.get().prompt.release(); // ready at first
     controller.get().prompt.askOnce("sync", args("s"));
     assertEquals(1, openDialogs());
@@ -302,7 +332,7 @@ public class MediaLocationPromptTest {
   @Test
   public void anAnswerWhileHeldRunsTheActionOnlyWhenReleased() {
     Host.answered.clear();
-    ActivityController<HoldingHost> controller = Robolectric.buildActivity(HoldingHost.class).setup();
+    ActivityController<HoldingHost> controller = start(HoldingHost.class);
     controller.get().prompt.release();
     controller.get().prompt.askOnce("sync", args("s"));
     shownDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
