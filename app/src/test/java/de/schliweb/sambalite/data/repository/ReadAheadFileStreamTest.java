@@ -232,6 +232,7 @@ public class ReadAheadFileStreamTest {
   public void aFailure_isToldToTheReaderAndTheNextReadTriesAgain() throws Exception {
     Source source = new Source(50_000_000);
     stream = new ReadAheadFileStream(source, AHEAD, 5_000);
+    stream.failurePatienceMs = 300;
     byte[] buffer = new byte[1000];
     source.failure = new IOException("server gone");
 
@@ -241,6 +242,29 @@ public class ReadAheadFileStreamTest {
     source.failure = null;
     assertEquals(1000, stream.read(0, buffer, 1000));
     assertArrayEquals(expected(0, 1000), buffer);
+  }
+
+  @Test(timeout = 30_000)
+  public void aFailureThatPassesInAMoment_isNotToldToTheReader() throws Exception {
+    Source source = new Source(50_000_000);
+    stream = new ReadAheadFileStream(source, AHEAD, 10_000);
+    byte[] buffer = new byte[1000];
+    source.failure = new IOException("A previous stream read did not finish in time");
+    Thread server =
+        new Thread(
+            () -> {
+              try {
+                Thread.sleep(1_000);
+              } catch (InterruptedException ignored) {
+              }
+              source.failure = null;
+            });
+    server.start();
+
+    assertEquals(1000, stream.read(0, buffer, 1000));
+    assertArrayEquals(expected(0, 1000), buffer);
+    server.join();
+    assertTrue("tried again with pauses, " + source.readCount(), source.readCount() <= 8);
   }
 
   @Test(timeout = 30_000)

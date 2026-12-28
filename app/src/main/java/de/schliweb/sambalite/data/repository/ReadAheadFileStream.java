@@ -43,6 +43,16 @@ final class ReadAheadFileStream implements SmbFileStream {
   /** A read of the player that waited longer than this is written to the log. */
   private static final long SLOW_READ_MS = 500L;
 
+  /** The pause before a failed fetch is tried again. */
+  private static final long RETRY_PAUSE_MS = 300L;
+
+  /**
+   * For this long a read waits for a failed fetch to succeed after all, before the player is told
+   * of the failure. A read that has run into its deadline blocks the reads after it for a moment,
+   * and so does a server that is just coming back.
+   */
+  long failurePatienceMs = 5_000L;
+
   /** How far ahead of the reader this stream reads: 16 MB, less on a device with little memory. */
   static int defaultAhead() {
     long byMemory = Runtime.getRuntime().maxMemory() / 16;
@@ -89,6 +99,7 @@ final class ReadAheadFileStream implements SmbFileStream {
   private int fetches;
 
   private int failedFetch;
+  private long retryNotBeforeNanos;
   private boolean idle = true;
   private boolean fetching;
   private boolean releaseWhenFetched;
@@ -119,6 +130,8 @@ final class ReadAheadFileStream implements SmbFileStream {
     }
     long startNanos = System.nanoTime();
     long deadlineNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(readDeadlineMs);
+    long patienceEndNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(failurePatienceMs);
+    IOException lastFailure = null;
     int copied = 0;
     long heldAhead;
     synchronized (lock) {
@@ -163,8 +176,9 @@ final class ReadAheadFileStream implements SmbFileStream {
           IOException e = failure;
           failure = null;
           lock.notifyAll(); // the fetcher tries once more
-          if (failedFetch <= fetchesBefore) {
-            // From a fetch begun before this read: the server may be back by now
+          if (failedFetch <= fetchesBefore || System.nanoTime() - patienceEndNanos < 0) {
+            // From a fetch begun before this read, or early in it: the next one may succeed
+            lastFailure = e;
             continue;
           }
           if (copied > 0) {
@@ -177,7 +191,7 @@ final class ReadAheadFileStream implements SmbFileStream {
           if (copied > 0) {
             break;
           }
-          throw new IOException("SMB stream read timed out");
+          throw lastFailure != null ? lastFailure : new IOException("SMB stream read timed out");
         }
         try {
           TimeUnit.NANOSECONDS.timedWait(lock, remainingNanos);
@@ -273,6 +287,7 @@ final class ReadAheadFileStream implements SmbFileStream {
     readerAt = offset;
     nextPiece = Math.max(MIN_PIECE, Math.min(firstPiece, MAX_PIECE));
     failure = null;
+    retryNotBeforeNanos = System.nanoTime();
   }
 
   private void startFetcher() {
@@ -289,10 +304,19 @@ final class ReadAheadFileStream implements SmbFileStream {
       int length;
       int forPosition;
       synchronized (lock) {
-        while (!closed
-            && (idle || failure != null || fetchedTo >= end() || fetchedTo - readerAt >= ahead)) {
+        while (!closed) {
+          boolean nothingToDo =
+              idle || failure != null || fetchedTo >= end() || fetchedTo - readerAt >= ahead;
+          long pauseNanos = retryNotBeforeNanos - System.nanoTime();
+          if (!nothingToDo && pauseNanos <= 0) {
+            break;
+          }
           try {
-            lock.wait();
+            if (nothingToDo) {
+              lock.wait();
+            } else {
+              TimeUnit.NANOSECONDS.timedWait(lock, pauseNanos);
+            }
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return;
@@ -332,6 +356,7 @@ final class ReadAheadFileStream implements SmbFileStream {
           if (failed != null) {
             failure = failed;
             failedFetch = fetch;
+            retryNotBeforeNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RETRY_PAUSE_MS);
           } else if (count <= 0) {
             endOfFile = offset; // the file is shorter than it was when it was opened
           } else {
