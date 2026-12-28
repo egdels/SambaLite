@@ -70,7 +70,8 @@ public class TransferItemAccessibilityTest {
       TransferItemAdapter.ViewHolder holder = adapter.onCreateViewHolder(parent, 0);
       adapter.onBindViewHolder(holder, i);
       assertEquals(
-          expected[i], holder.itemView.findViewById(R.id.transfer_icon).getContentDescription());
+          expected[i],
+          holder.itemView.findViewById(R.id.transfer_icon).getContentDescription().toString());
       assertEquals(
           View.IMPORTANT_FOR_ACCESSIBILITY_NO,
           holder.itemView.findViewById(R.id.transfer_status_icon).getImportantForAccessibility());

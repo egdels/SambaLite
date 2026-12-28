@@ -146,11 +146,12 @@ public class SrvsvcShareEnumeratorTest {
 
   @Test
   public void rejectsImplausibleEntryCount() {
-    ByteBuffer b = le(new byte[32]);
+    byte[] response = new byte[32];
+    ByteBuffer b = le(response);
     b.putInt(1).putInt(1).putInt(0x20000).putInt(1).putInt(0x20004).putInt(Integer.MAX_VALUE);
 
     assertThrows(
-        IOException.class, () -> SrvsvcShareEnumerator.parseShareEnumResponse(b.array()));
+        IOException.class, () -> SrvsvcShareEnumerator.parseShareEnumResponse(response));
   }
 
   // ===== Filtering =====

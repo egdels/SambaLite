@@ -83,7 +83,7 @@ public class SearchFailureTest {
         context.getResources().getQuantityString(R.plurals.search_result_count, 5, 5));
 
     Configuration config = new Configuration(context.getResources().getConfiguration());
-    config.setLocale(new Locale("pl"));
+    config.setLocale(Locale.forLanguageTag("pl"));
     Context polish = context.createConfigurationContext(config);
     assertEquals(
         "Znaleziono 3 wyniki",

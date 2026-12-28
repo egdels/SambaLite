@@ -350,7 +350,7 @@ public class SyncRepositoryTest {
     for (java.util.concurrent.Future<?> f : futures) f.get();
     pool.shutdown();
 
-    assertEquals(threads * perThread, repository.getAllSyncConfigs().size());
+    assertEquals((long) threads * perThread, repository.getAllSyncConfigs().size());
   }
 
   private static Context context() {

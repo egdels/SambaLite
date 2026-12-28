@@ -147,7 +147,7 @@ public class FolderSyncWorkerLowSpaceLogTest {
     config.setIntervalMinutes(intervalMinutes);
     config.setLocalFolderUri(localFolder.toString());
     config.setLocalFolderDisplayName(name);
-    config.setRemotePath("/" + name.toLowerCase());
+    config.setRemotePath("/" + name.toLowerCase(java.util.Locale.ROOT));
     new SyncRepository(context).saveSyncConfig(config);
   }
 

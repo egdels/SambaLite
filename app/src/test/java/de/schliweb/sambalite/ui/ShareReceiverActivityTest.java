@@ -281,16 +281,14 @@ public class ShareReceiverActivityTest {
 
   /** Runs onDestroy of an activity built without onCreate; the framework part then complains. */
   private static void destroyUncreated(ShareReceiverActivity act) {
-    try {
-      act.onDestroy();
-    } catch (IllegalStateException expected) {
-      // FragmentManager was never attached; the activity's own cleanup ran before super.onDestroy
-    }
+    // FragmentManager was never attached; the activity's own cleanup ran before super.onDestroy
+    org.junit.Assert.assertThrows(IllegalStateException.class, act::onDestroy);
   }
 
   // --- target connection that no longer exists ---
 
   @Test
+  @SuppressWarnings("UnnecessaryAssignment") // no Dagger in this test: the field is set by hand
   public void findConnection_deletedConnection_isNoTarget() throws Exception {
     de.schliweb.sambalite.data.model.SmbConnection smoke =
         new de.schliweb.sambalite.data.model.SmbConnection();

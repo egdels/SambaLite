@@ -59,7 +59,7 @@ public class AsyncTransportTest {
     group = AsynchronousChannelGroup.withThreadPool(pool);
     server = new ServerSocket();
     server.setReceiveBufferSize(4096);
-    server.bind(new InetSocketAddress("127.0.0.1", 0));
+    server.bind(new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
   }
 
   @After

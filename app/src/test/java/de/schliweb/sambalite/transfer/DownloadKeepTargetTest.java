@@ -73,7 +73,7 @@ public class DownloadKeepTargetTest {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
       if ("android:deleteDocument".equals(method) && extras != null) {
-        Uri uri = extras.getParcelable("uri");
+        Uri uri = androidx.core.os.BundleCompat.getParcelable(extras, "uri", Uri.class);
         sizes.remove(uri);
         deleted.add(uri);
       }

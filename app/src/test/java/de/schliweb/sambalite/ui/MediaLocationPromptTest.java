@@ -264,10 +264,6 @@ public class MediaLocationPromptTest {
     android.net.Uri jpg = android.net.Uri.parse("content://docs/document/IMG_1.jpg");
     android.net.Uri shared = android.net.Uri.parse("content://media/external/images/media/7");
     android.net.Uri otherProfile = android.net.Uri.parse("content://10@media/external/images/media/7");
-    org.robolectric.shadows.ShadowMimeTypeMap mimes =
-        shadowOf(android.webkit.MimeTypeMap.getSingleton());
-    mimes.addExtensionMimeTypeMapping("pdf", "application/pdf");
-    mimes.addExtensionMimeTypeMapping("jpg", "image/jpeg");
 
     assertFalse(MediaLocationPrompt.anyPhotoOrVideo(app, List.of(pdf)));
     assertTrue(MediaLocationPrompt.anyPhotoOrVideo(app, List.of(pdf, jpg)));

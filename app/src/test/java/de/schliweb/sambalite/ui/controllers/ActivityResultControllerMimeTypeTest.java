@@ -27,12 +27,6 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 34)
 public class ActivityResultControllerMimeTypeTest {
 
-  @Before
-  public void setUp() {
-    shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("txt", "text/plain");
-    shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("jpg", "image/jpeg");
-  }
-
   @Test
   public void mimeType_fromExtension_ignoringCase() {
     assertEquals("text/plain", ActivityResultController.mimeTypeForName("readme.txt"));
