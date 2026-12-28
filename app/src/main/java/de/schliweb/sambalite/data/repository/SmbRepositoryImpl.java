@@ -68,7 +68,7 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final long STREAM_RECONNECT_MAX_PAUSE_MS = 2_000L;
 
   /** A stream read that takes longer than this is written to the log. */
-  private static final long SLOW_STREAM_READ_MS = 2_000L;
+  private static final long SLOW_STREAM_READ_MS = 500L;
 
   // Long enough for a network that drops out for a moment, as when the phone changes its access
   // point: a player that is told of an error stops for good, one that waits goes on.
