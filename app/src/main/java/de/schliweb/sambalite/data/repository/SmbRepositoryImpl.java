@@ -62,8 +62,14 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final int TRANSFER_BUFFER_SIZE = 8 * 1024 * 1024;
   // Copy buffer used when shoveling bytes between SMB streams and local files.
   private static final int COPY_BUFFER_SIZE = 256 * 1024;
+
   // Long-lived streaming reads fail after one retry or a total deadline, whichever comes first.
-  private static final int MAX_STREAM_READ_ATTEMPTS = 2;
+  /** The longest pause between two attempts of a stream read to reach the server again. */
+  private static final long STREAM_RECONNECT_MAX_PAUSE_MS = 2_000L;
+
+  /** A stream read that takes longer than this is written to the log. */
+  private static final long SLOW_STREAM_READ_MS = 2_000L;
+
   // Long enough for a network that drops out for a moment, as when the phone changes its access
   // point: a player that is told of an error stops for good, one that waits goes on.
   private static final long STREAM_READ_DEADLINE_MS = 30_000L;
@@ -1376,9 +1382,13 @@ public class SmbRepositoryImpl implements SmbRepository {
         ReadAttempt attempt, long offset, byte[] scratch, int toRead, long deadlineNanos)
         throws IOException {
       Exception lastException = null;
+      long startNanos = System.nanoTime();
       try {
+        // A lost connection is tried again until the deadline: after a change of the access point
+        // or of the network the server is out of reach for some seconds, and a player that is told
+        // of an error at once may give up the film.
         int failures = 0;
-        while (failures < MAX_STREAM_READ_ATTEMPTS) {
+        while (true) {
           synchronized (stateLock) {
             if (closed) {
               throw new IOException("Stream is closed");
@@ -1392,7 +1402,22 @@ public class SmbRepositoryImpl implements SmbRepository {
           }
           try {
             StreamHandle handle = obtainHandle(attempt);
-            return Math.max(0, readFromHandle(attempt, handle, offset, scratch, toRead));
+            int count = Math.max(0, readFromHandle(attempt, handle, offset, scratch, toRead));
+            long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            if (tookMs >= SLOW_STREAM_READ_MS) {
+              LogUtils.w(
+                  "SmbRepositoryImpl",
+                  "Slow stream read: "
+                      + count
+                      + " bytes at offset "
+                      + offset
+                      + " took "
+                      + tookMs
+                      + " ms, "
+                      + failures
+                      + " failed attempts");
+            }
+            return count;
           } catch (HandleDetachedException e) {
             // The idle watcher released the SMB handle just before this read; reopen it.
           } catch (StreamClosedException e) {
@@ -1419,20 +1444,20 @@ public class SmbRepositoryImpl implements SmbRepository {
                 "SmbRepositoryImpl",
                 "Stream read failed (attempt "
                     + failures
-                    + "/"
-                    + MAX_STREAM_READ_ATTEMPTS
                     + ") at offset "
                     + offset
                     + ": "
                     + e.getClass().getSimpleName());
-            if (rejected || failures >= MAX_STREAM_READ_ATTEMPTS) {
+            if (rejected) {
               break;
             }
             long remainingNanos = deadlineNanos - System.nanoTime();
             if (remainingNanos <= 0) {
               break;
             }
-            long sleepMs = Math.min(300L * failures, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+            long pauseMs =
+                Math.min(300L << Math.min(failures - 1, 4), STREAM_RECONNECT_MAX_PAUSE_MS);
+            long sleepMs = Math.min(pauseMs, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
             if (sleepMs > 0) {
               try {
                 Thread.sleep(sleepMs);

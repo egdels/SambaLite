@@ -304,6 +304,61 @@ public class SmbFileStreamTimeoutTest {
   }
 
   @Test(timeout = 30_000)
+  public void serverOutOfReachForAMoment_readWaitsAndGoesOn() throws Exception {
+    SmbConnection connection = new SmbConnection();
+    connection.setId("roaming-conn");
+    connection.setServer("sambalite-test.invalid"); // a new connection cannot be made
+    connection.setShare("share");
+    SmbRepositoryImpl repository = repository(null);
+    repository.streamReadDeadlineMs = 15_000L;
+
+    File good = mock(File.class);
+    stubFileInfo(good);
+    when(good.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
+        .thenAnswer(
+            invocation -> {
+              byte[] workerBuffer = invocation.getArgument(0);
+              int length = invocation.getArgument(3);
+              System.arraycopy(CONTENT, 0, workerBuffer, 0, length);
+              return length;
+            });
+    DiskShare back = mock(DiskShare.class);
+    when(back.isConnected()).thenReturn(true);
+    when(back.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(good);
+
+    // The connection breaks under the first read, as when the phone changes the access point
+    File broken = mock(File.class);
+    stubFileInfo(broken);
+    when(broken.read(any(byte[].class), anyLong(), anyInt(), anyInt()))
+        .thenThrow(
+            new com.hierynomus.smbj.common.SMBRuntimeException(
+                new com.hierynomus.protocol.transport.TransportException("Broken pipe")));
+    DiskShare lost = mock(DiskShare.class);
+    when(lost.isConnected()).thenReturn(true);
+    when(lost.openFile(anyString(), any(), any(), any(), any(), any())).thenReturn(broken);
+    putCachedShare(repository, connection, lost);
+
+    try (SmbFileStream stream = repository.openFileStream(connection, "clip.mp4")) {
+      // The server can be reached again a good second later: two attempts are not enough
+      Thread network =
+          new Thread(
+              () -> {
+                try {
+                  Thread.sleep(1_200);
+                  putCachedShare(repository, connection, back);
+                } catch (Exception ignored) {
+                }
+              });
+      network.start();
+
+      byte[] buffer = new byte[8];
+      assertEquals(8, stream.read(0, buffer, buffer.length));
+      assertArrayEquals(Arrays.copyOfRange(CONTENT, 0, 8), buffer);
+      network.join();
+    }
+  }
+
+  @Test(timeout = 30_000)
   public void anAnswerOfTheServers_isNotTriedAgain() throws Exception {
     SmbConnection connection = new SmbConnection();
     connection.setId("denied-conn");
