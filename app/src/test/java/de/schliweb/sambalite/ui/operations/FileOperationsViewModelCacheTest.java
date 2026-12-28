@@ -115,6 +115,25 @@ public class FileOperationsViewModelCacheTest {
         .downloadFileWithProgress(any(), anyString(), any(File.class), any());
   }
 
+  @Test
+  public void findValidCachedFile_returnsHitAndDeletesStaleEntry() throws Exception {
+    long remoteSize = 1024L;
+    Date remoteDate = new Date(1000000L);
+    SmbFileItem file =
+        new SmbFileItem(
+            "clip.mp4", "/share/clip.mp4", SmbFileItem.Type.FILE, remoteSize, remoteDate);
+    File cachedFile = cacheFileFor("/share/clip.mp4", "clip.mp4");
+    writeBytes(cachedFile, remoteSize);
+    cachedFile.setLastModified(remoteDate.getTime() + 1000);
+
+    assertEquals(
+        cachedFile.getAbsolutePath(), viewModel.findValidCachedFile(file).getAbsolutePath());
+
+    cachedFile.setLastModified(remoteDate.getTime() - 60000);
+    assertNull(viewModel.findValidCachedFile(file));
+    assertFalse("Stale cache entry should be deleted", cachedFile.exists());
+  }
+
   /** UT1.2 – Cache miss when local file size differs from remote. Download should be triggered. */
   @Test
   public void downloadToCache_cacheMiss_whenSizeDiffers() throws Exception {

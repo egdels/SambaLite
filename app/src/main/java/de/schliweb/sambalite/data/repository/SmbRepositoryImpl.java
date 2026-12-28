@@ -62,6 +62,19 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final int TRANSFER_BUFFER_SIZE = 8 * 1024 * 1024;
   // Copy buffer used when shoveling bytes between SMB streams and local files.
   private static final int COPY_BUFFER_SIZE = 256 * 1024;
+  // Long-lived streaming reads fail after one retry or a total deadline, whichever comes first.
+  private static final int MAX_STREAM_READ_ATTEMPTS = 2;
+  // Long enough for a network that drops out for a moment, as when the phone changes its access
+  // point: a player that is told of an error stops for good, one that waits goes on.
+  private static final long STREAM_READ_DEADLINE_MS = 30_000L;
+  private static final int MAX_STREAM_OPEN_ATTEMPTS = 2;
+  static final ExecutorService STREAM_READ_EXECUTOR =
+      Executors.newCachedThreadPool(
+          r -> {
+            Thread thread = new Thread(r, "SmbStreamRead");
+            thread.setDaemon(true);
+            return thread;
+          });
 
   @NonNull private final SMBClient smbClient;
 
@@ -86,6 +99,11 @@ public class SmbRepositoryImpl implements SmbRepository {
   @NonNull private final BackgroundSmbManager backgroundManager;
   @NonNull private final SmartErrorHandler errorHandler;
   @NonNull private final ScheduledExecutorService scheduler;
+  @NonNull private final ExecutorService streamReadExecutor;
+
+  /** How long one read of a stream may take; shorter in tests. */
+  long streamReadDeadlineMs = STREAM_READ_DEADLINE_MS;
+
   @NonNull private final Map<String, CachedShare> sessionCache = new ConcurrentHashMap<>();
   @NonNull private final Map<String, ReentrantLock> connectionLocks = new ConcurrentHashMap<>();
 
@@ -209,10 +227,17 @@ public class SmbRepositoryImpl implements SmbRepository {
 
   @Inject
   public SmbRepositoryImpl(@NonNull BackgroundSmbManager backgroundManager) {
+    this(backgroundManager, STREAM_READ_EXECUTOR);
+  }
+
+  SmbRepositoryImpl(
+      @NonNull BackgroundSmbManager backgroundManager,
+      @NonNull ExecutorService streamReadExecutor) {
     this.smbClient = createDefaultClient();
     this.backgroundManager = backgroundManager;
     this.errorHandler = SmartErrorHandler.getInstance();
     this.scheduler = Executors.newSingleThreadScheduledExecutor();
+    this.streamReadExecutor = streamReadExecutor;
     startCacheCleanupTask();
   }
 
@@ -682,7 +707,7 @@ public class SmbRepositoryImpl implements SmbRepository {
     return withShareWithRetry(connection, callback, 1);
   }
 
-  private CachedShare getOrCreateShare(SmbConnection connection) throws Exception {
+  CachedShare getOrCreateShare(SmbConnection connection) throws Exception {
     String connectionId = cacheKey(connection);
     String settings = sessionSettings(connection);
 
@@ -1231,6 +1256,519 @@ public class SmbRepositoryImpl implements SmbRepository {
           }
         });
   }
+
+  @Override
+  public @NonNull SmbFileStream openFileStream(
+      @NonNull SmbConnection connection, @NonNull String remotePath) throws Exception {
+    String filePath = getPathWithoutShare(remotePath);
+    // A cached share may look connected while its connection is dead, as after a change of
+    // network: the failed open retires it, and one more try opens on a new connection. An answer
+    // of the server's (not found, access denied) is final.
+    for (int attempt = 1; ; attempt++) {
+      SmbFileStreamImpl stream = new SmbFileStreamImpl(connection, cacheKey(connection), filePath);
+      try {
+        stream.ensureOpen();
+        stream.readInitialSize();
+        return stream;
+      } catch (Exception e) {
+        stream.close();
+        if (attempt >= MAX_STREAM_OPEN_ATTEMPTS || leavesSessionUsable(e)) {
+          throw new IOException("Failed to open SMB stream", e);
+        }
+        LogUtils.w(
+            "SmbRepositoryImpl",
+            "Stream open failed, trying a new connection: " + e.getClass().getSimpleName());
+      }
+    }
+  }
+
+  /** A read-only SMB file handle that keeps its cached share busy until it is closed. */
+  private final class SmbFileStreamImpl implements SmbFileStream {
+    private final SmbConnection connection;
+    final String connectionId;
+    private final String filePath;
+    private final Object stateLock = new Object();
+
+    private volatile boolean closed;
+    private volatile long size;
+    private StreamHandle activeHandle;
+    private ReadAttempt activeRead;
+
+    SmbFileStreamImpl(SmbConnection connection, String connectionId, String filePath) {
+      this.connection = connection;
+      this.connectionId = connectionId;
+      this.filePath = filePath;
+    }
+
+    @Override
+    public long getSize() {
+      return size;
+    }
+
+    @Override
+    public int read(long offset, byte[] buffer, int length) throws IOException {
+      if (buffer == null) {
+        throw new NullPointerException("buffer");
+      }
+      if (length < 0 || length > buffer.length) {
+        throw new IllegalArgumentException("Invalid read length: " + length);
+      }
+      if (length == 0) {
+        return 0;
+      }
+      if (offset < 0) {
+        throw new IOException("Negative read offset: " + offset);
+      }
+      if (closed) {
+        throw new IOException("Stream is closed");
+      }
+      long available = size - offset;
+      if (available <= 0) {
+        return 0;
+      }
+      int toRead = (int) Math.min((long) length, available);
+
+      ReadAttempt attempt = new ReadAttempt();
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+        if (activeRead != null) {
+          throw new IOException("A previous stream read did not finish in time");
+        }
+        activeRead = attempt;
+      }
+
+      long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(streamReadDeadlineMs);
+      // The worker reads into its own buffer: when a read times out, the framework may already
+      // reuse the callback buffer for another request before the stuck worker returns.
+      byte[] scratch = new byte[toRead];
+      Future<Integer> future;
+      try {
+        future =
+            streamReadExecutor.submit(
+                () -> readWithinDeadline(attempt, offset, scratch, toRead, deadlineNanos));
+      } catch (RuntimeException e) {
+        finishAttempt(attempt);
+        throw new IOException("Could not start SMB stream read", e);
+      }
+      try {
+        int count = future.get(streamReadDeadlineMs, TimeUnit.MILLISECONDS);
+        System.arraycopy(scratch, 0, buffer, 0, count);
+        return count;
+      } catch (TimeoutException e) {
+        abandonAttempt(attempt);
+        throw new IOException("SMB stream read timed out", e);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        abandonAttempt(attempt);
+        throw new IOException("SMB stream read interrupted", e);
+      } catch (ExecutionException e) {
+        Throwable cause = e.getCause();
+        if (cause instanceof IOException ioException) {
+          throw ioException;
+        }
+        throw new IOException("Failed to read SMB stream", cause);
+      }
+    }
+
+    private int readWithinDeadline(
+        ReadAttempt attempt, long offset, byte[] scratch, int toRead, long deadlineNanos)
+        throws IOException {
+      Exception lastException = null;
+      try {
+        int failures = 0;
+        while (failures < MAX_STREAM_READ_ATTEMPTS) {
+          synchronized (stateLock) {
+            if (closed) {
+              throw new IOException("Stream is closed");
+            }
+            if (attempt.abandoned) {
+              throw new IOException("Stream read abandoned");
+            }
+          }
+          if (System.nanoTime() - deadlineNanos >= 0) {
+            break;
+          }
+          try {
+            StreamHandle handle = obtainHandle(attempt);
+            return Math.max(0, readFromHandle(attempt, handle, offset, scratch, toRead));
+          } catch (HandleDetachedException e) {
+            // The idle watcher released the SMB handle just before this read; reopen it.
+          } catch (StreamClosedException e) {
+            throw new IOException("Stream is closed", e);
+          } catch (StreamAbandonedException e) {
+            throw new IOException("Stream read abandoned", e);
+          } catch (Exception e) {
+            boolean closedNow;
+            boolean abandonedNow;
+            synchronized (stateLock) {
+              closedNow = closed;
+              abandonedNow = attempt.abandoned;
+            }
+            if (abandonedNow) {
+              throw new IOException("Stream read abandoned", e);
+            }
+            if (closedNow) {
+              throw new IOException("Stream is closed", e);
+            }
+            failures++;
+            lastException = e;
+            boolean rejected = leavesSessionUsable(e);
+            LogUtils.w(
+                "SmbRepositoryImpl",
+                "Stream read failed (attempt "
+                    + failures
+                    + "/"
+                    + MAX_STREAM_READ_ATTEMPTS
+                    + ") at offset "
+                    + offset
+                    + ": "
+                    + e.getClass().getSimpleName());
+            if (rejected || failures >= MAX_STREAM_READ_ATTEMPTS) {
+              break;
+            }
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0) {
+              break;
+            }
+            long sleepMs = Math.min(300L * failures, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+            if (sleepMs > 0) {
+              try {
+                Thread.sleep(sleepMs);
+              } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Stream read interrupted", ie);
+              }
+            }
+          }
+        }
+        throw new IOException("Failed to read SMB stream", lastException);
+      } finally {
+        finishAttempt(attempt);
+      }
+    }
+
+    private void finishAttempt(ReadAttempt attempt) {
+      synchronized (stateLock) {
+        if (activeRead == attempt) {
+          activeRead = null;
+        }
+      }
+    }
+
+    private void abandonAttempt(ReadAttempt attempt) {
+      // Keep activeRead set until the worker really returns: while one abandoned read is still
+      // stuck, further reads fail at once instead of piling up connections and threads.
+      synchronized (stateLock) {
+        attempt.abandoned = true;
+      }
+    }
+
+    private StreamHandle obtainHandle(ReadAttempt attempt) throws Exception {
+      synchronized (stateLock) {
+        if (closed) {
+          throw new StreamClosedException();
+        }
+        if (attempt.abandoned) {
+          throw new StreamAbandonedException();
+        }
+        if (activeHandle != null) {
+          return activeHandle;
+        }
+      }
+
+      CachedShare cached = getOrCreateShare(connection);
+      cached.activeOperations.incrementAndGet();
+      File file;
+      try {
+        synchronized (stateLock) {
+          if (closed) {
+            throw new StreamClosedException();
+          }
+          if (attempt.abandoned) {
+            throw new StreamAbandonedException();
+          }
+        }
+        file =
+            cached.share.openFile(
+                filePath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null);
+      } catch (Exception e) {
+        if (!(e instanceof StreamAbandonedException)
+            && !(e instanceof StreamClosedException)
+            && !leavesSessionUsable(e)) {
+          retireCachedShare(connectionId, cached);
+        }
+        releaseCachedShare(cached);
+        throw e;
+      }
+
+      StreamHandle opened = new StreamHandle(file, cached);
+      boolean discard = false;
+      StreamHandle selected = null;
+      synchronized (stateLock) {
+        if (closed) {
+          discard = true;
+        } else if (activeHandle != null) {
+          selected = activeHandle;
+          discard = true;
+        } else {
+          // Keep the handle even if this attempt already timed out: the next read can use it.
+          activeHandle = opened;
+          selected = opened;
+        }
+      }
+      if (discard) {
+        opened.cleanup(false);
+      }
+      if (selected == null) {
+        throw new StreamClosedException();
+      }
+      if (attempt.abandoned) {
+        throw new StreamAbandonedException();
+      }
+      return selected;
+    }
+
+    private int readFromHandle(
+        ReadAttempt attempt, StreamHandle handle, long offset, byte[] scratch, int toRead)
+        throws Exception {
+      boolean cleanup = false;
+      boolean retire = false;
+      handle.ioLock.lock();
+      try {
+        int total = 0;
+        while (total < toRead) {
+          synchronized (stateLock) {
+            if (closed) {
+              detachHandleLocked(handle);
+              cleanup = true;
+              throw new StreamClosedException();
+            }
+            if (handle.detached) {
+              cleanup = true;
+              throw new HandleDetachedException();
+            }
+            if (attempt.abandoned) {
+              throw new StreamAbandonedException();
+            }
+          }
+          int read;
+          try {
+            read = handle.file.read(scratch, offset + total, total, toRead - total);
+          } catch (Exception e) {
+            synchronized (stateLock) {
+              detachHandleLocked(handle);
+              retire = !leavesSessionUsable(e);
+            }
+            cleanup = true;
+            throw e;
+          }
+          if (read <= 0) {
+            // smbj returns -1 at the real end of the file. Keep the handle for the next read.
+            break;
+          }
+          total += read;
+        }
+        synchronized (stateLock) {
+          if (closed) {
+            detachHandleLocked(handle);
+            cleanup = true;
+            throw new StreamClosedException();
+          }
+          if (handle.detached) {
+            cleanup = true;
+            throw new HandleDetachedException();
+          }
+        }
+        return total;
+      } finally {
+        handle.ioLock.unlock();
+        if (cleanup || detachedMeanwhile(handle)) {
+          handle.cleanup(retire);
+        }
+      }
+    }
+
+    void ensureOpen() throws Exception {
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+      }
+      obtainHandle(new ReadAttempt());
+    }
+
+    void readInitialSize() throws Exception {
+      StreamHandle handle;
+      synchronized (stateLock) {
+        if (closed) {
+          throw new IOException("Stream is closed");
+        }
+        handle = activeHandle;
+      }
+      if (handle == null) {
+        throw new IOException("Stream is not open");
+      }
+      boolean cleanup = false;
+      boolean retire = false;
+      handle.ioLock.lock();
+      try {
+        synchronized (stateLock) {
+          if (closed || handle.detached) {
+            detachHandleLocked(handle);
+            cleanup = true;
+            if (closed) {
+              throw new IOException("Stream is closed");
+            }
+            throw new IOException("Stream handle was released");
+          }
+        }
+        try {
+          size = handle.file.getFileInformation().getStandardInformation().getEndOfFile();
+        } catch (Exception e) {
+          synchronized (stateLock) {
+            detachHandleLocked(handle);
+            retire = !leavesSessionUsable(e);
+          }
+          cleanup = true;
+          throw e;
+        }
+      } finally {
+        handle.ioLock.unlock();
+        if (cleanup || detachedMeanwhile(handle)) {
+          handle.cleanup(retire);
+        }
+      }
+    }
+
+    /**
+     * Whether the handle was taken from the stream while this thread held its lock: close() and
+     * releaseHandle() leave the cleanup to the holder then, who may have made its last check
+     * before. Asked after unlocking, so that one of the two always cleans up.
+     */
+    private boolean detachedMeanwhile(StreamHandle handle) {
+      synchronized (stateLock) {
+        return handle.detached;
+      }
+    }
+
+    private void detachHandleLocked(StreamHandle handle) {
+      if (activeHandle == handle) {
+        activeHandle = null;
+      }
+      handle.detached = true;
+    }
+
+    private void cleanupIfIdle(StreamHandle handle, boolean retire) {
+      if (handle.ioLock.tryLock()) {
+        try {
+          handle.cleanup(retire);
+        } finally {
+          handle.ioLock.unlock();
+        }
+      }
+    }
+
+    @Override
+    public void releaseHandle() {
+      StreamHandle toDrop;
+      synchronized (stateLock) {
+        if (closed) {
+          return;
+        }
+        toDrop = activeHandle;
+        if (toDrop != null) {
+          detachHandleLocked(toDrop);
+        }
+      }
+      if (toDrop != null) {
+        cleanupIfIdle(toDrop, false);
+      }
+    }
+
+    @Override
+    public void close() {
+      StreamHandle toDrop;
+      synchronized (stateLock) {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        toDrop = activeHandle;
+        if (toDrop != null) {
+          detachHandleLocked(toDrop);
+        }
+      }
+      if (toDrop != null) {
+        cleanupIfIdle(toDrop, false);
+      }
+    }
+
+    static final class ReadAttempt {
+      boolean abandoned;
+    }
+
+    private final class StreamHandle {
+      final File file;
+      final CachedShare cached;
+      final ReentrantLock ioLock = newStreamHandleLock();
+      boolean detached;
+      private boolean cleaned;
+      private boolean retired;
+      private boolean retireRequested;
+
+      StreamHandle(File file, CachedShare cached) {
+        this.file = file;
+        this.cached = cached;
+      }
+
+      synchronized void cleanup(boolean retire) {
+        if (retire) {
+          retireRequested = true;
+        }
+        if (cleaned) {
+          if (retireRequested && !retired) {
+            retired = true;
+            retireCachedShare(connectionId, cached);
+          }
+          return;
+        }
+        cleaned = true;
+        try {
+          file.close();
+        } catch (Exception e) {
+          LogUtils.w(
+              "SmbRepositoryImpl",
+              "Error closing stream file handle: " + e.getClass().getSimpleName());
+        }
+        if (retireRequested) {
+          retired = true;
+          retireCachedShare(connectionId, cached);
+        }
+        releaseCachedShare(cached);
+      }
+    }
+  }
+
+  /**
+   * The lock that guards the reads on one stream handle. A method of its own so that a test can
+   * step in between a reader's last check and its unlocking.
+   */
+  ReentrantLock newStreamHandleLock() {
+    return new ReentrantLock();
+  }
+
+  static final class StreamClosedException extends Exception {}
+
+  static final class StreamAbandonedException extends Exception {}
+
+  static final class HandleDetachedException extends Exception {}
 
   @Override
   public void downloadFile(

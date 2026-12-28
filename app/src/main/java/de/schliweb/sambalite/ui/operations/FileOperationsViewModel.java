@@ -186,6 +186,65 @@ public class FileOperationsViewModel extends ViewModel {
   }
 
   /**
+   * Returns the cached copy of a file if it is present and still matches the remote size and
+   * modification time. A stale cache entry is deleted and logged as a cache miss.
+   *
+   * @param file the remote file
+   * @return the usable cache file, or {@code null} if the file has to be fetched again
+   */
+  @Nullable
+  public File findValidCachedFile(@NonNull SmbFileItem file) {
+    if (state.getConnection() == null || file == null || !file.isFile()) {
+      return null;
+    }
+    File targetFile =
+        OpenFileCacheManager.getCacheFile(
+            context, connectionCacheKey(state.getConnection()), file.getPath(), file.getName());
+    return isValidCacheEntry(file, targetFile) ? targetFile : null;
+  }
+
+  private boolean isValidCacheEntry(@NonNull SmbFileItem file, @NonNull File targetFile) {
+    if (!targetFile.exists() || targetFile.length() <= 0) {
+      return false;
+    }
+    boolean sizeMatches = file.getSize() <= 0 || targetFile.length() == file.getSize();
+    boolean notStale =
+        file.getLastModified() == null
+            || targetFile.lastModified() >= file.getLastModified().getTime();
+    if (sizeMatches && notStale) {
+      LogUtils.d(
+          "FileOperationsViewModel",
+          "Cache hit (size+timestamp valid): "
+              + file.getName()
+              + " (local="
+              + targetFile.length()
+              + " bytes, remote="
+              + file.getSize()
+              + " bytes)");
+      transferActionLog.log(TransferActionLog.Action.CACHE_HIT, file.getName());
+      // Used again: keep it for another hour
+      targetFile.setLastModified(System.currentTimeMillis());
+      return true;
+    }
+    transferActionLog.log(TransferActionLog.Action.CACHE_MISS, file.getName(), "stale cache entry");
+    LogUtils.d(
+        "FileOperationsViewModel",
+        "Cache stale, re-downloading: "
+            + file.getName()
+            + " (localSize="
+            + targetFile.length()
+            + ", remoteSize="
+            + file.getSize()
+            + ", localMod="
+            + targetFile.lastModified()
+            + ", remoteMod="
+            + (file.getLastModified() != null ? file.getLastModified().getTime() : "null")
+            + ")");
+    targetFile.delete();
+    return false;
+  }
+
+  /**
    * Downloads a file into the open-file cache directory for viewing with an external app. Reports
    * download progress via the {@link #getTransferProgress()} LiveData and supports cancellation.
    *
@@ -210,43 +269,9 @@ public class FileOperationsViewModel extends ViewModel {
             context, connectionCacheKey(state.getConnection()), file.getPath(), file.getName());
 
     // Check if file already exists in cache with matching size and timestamp
-    if (targetFile.exists() && targetFile.length() > 0) {
-      boolean sizeMatches = file.getSize() <= 0 || targetFile.length() == file.getSize();
-      boolean notStale =
-          file.getLastModified() == null
-              || targetFile.lastModified() >= file.getLastModified().getTime();
-      if (sizeMatches && notStale) {
-        LogUtils.d(
-            "FileOperationsViewModel",
-            "Cache hit (size+timestamp valid): "
-                + file.getName()
-                + " (local="
-                + targetFile.length()
-                + " bytes, remote="
-                + file.getSize()
-                + " bytes)");
-        transferActionLog.log(TransferActionLog.Action.CACHE_HIT, file.getName());
-        // Used again: keep it for another hour
-        targetFile.setLastModified(System.currentTimeMillis());
-        mainHandler.post(() -> onSuccess.accept(targetFile));
-        return;
-      }
-      transferActionLog.log(
-          TransferActionLog.Action.CACHE_MISS, file.getName(), "stale cache entry");
-      LogUtils.d(
-          "FileOperationsViewModel",
-          "Cache stale, re-downloading: "
-              + file.getName()
-              + " (localSize="
-              + targetFile.length()
-              + ", remoteSize="
-              + file.getSize()
-              + ", localMod="
-              + targetFile.lastModified()
-              + ", remoteMod="
-              + (file.getLastModified() != null ? file.getLastModified().getTime() : "null")
-              + ")");
-      targetFile.delete();
+    if (isValidCacheEntry(file, targetFile)) {
+      mainHandler.post(() -> onSuccess.accept(targetFile));
+      return;
     }
 
     // Enforce cache size limit before downloading

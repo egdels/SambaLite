@@ -262,6 +262,13 @@ public class EnhancedFileUtils {
     return FileType.OTHER;
   }
 
+  /** Whether a file name has a {@code video/*} MIME type. */
+  public static boolean isVideoFile(@Nullable String fileName) {
+    return fileName != null
+        && !fileName.isEmpty()
+        && MimeTypeUtils.getMimeType(fileName).startsWith("video/");
+  }
+
   // Helper methods for file type detection
 
   private static boolean isImageExtension(String ext) {

@@ -104,6 +104,13 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Read-only proxy provider for streaming videos directly from an SMB share -->
+        <provider
+            android:name="de.schliweb.sambalite.stream.MediaStreamProvider"
+            android:authorities="${applicationId}.streamprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Foreground Service for background SMB operations -->
         <service
             android:name=".service.SmbBackgroundService"

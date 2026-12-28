@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Stream videos directly from a share** (#57, contributed by [@dydyamotya](https://github.com/dydyamotya)): Choosing **Open** for a video now plays it straight from the SMB share in the external player instead of downloading the whole file to the phone first, so large videos start faster and do not fill the phone's storage. Seeking works while the video stays on the server. **Download** still saves an offline copy, other file types are opened as before, and only one video is streamed at a time. Codec support depends on the external player and device; embedded subtitles are handled by the external player.
+
 ## [3.4.2] - 2026-12-28
 
 ### Fixed

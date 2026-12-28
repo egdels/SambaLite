@@ -9,6 +9,7 @@
  */
 package de.schliweb.sambalite.util;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -32,10 +33,26 @@ public final class FileOpener {
     String mimeType = MimeTypeUtils.getMimeType(file.getName());
     Uri contentUri =
         FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file);
+    return openUri(context, contentUri, mimeType);
+  }
 
+  /**
+   * Opens a content URI with a matching app via Intent.ACTION_VIEW, granting temporary read access
+   * to the receiving app.
+   *
+   * @param context Activity context
+   * @param uri the content URI to open
+   * @param mimeType the MIME type of the content
+   * @return true if an app was found and the URI was opened, false otherwise
+   */
+  public static boolean openUri(
+      @NonNull Context context, @NonNull Uri uri, @NonNull String mimeType) {
     Intent intent = new Intent(Intent.ACTION_VIEW);
-    intent.setDataAndType(contentUri, mimeType);
+    intent.setDataAndType(uri, mimeType);
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    if (!(context instanceof Activity)) {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
 
     try {
       context.startActivity(intent);
