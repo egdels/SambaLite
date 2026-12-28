@@ -294,8 +294,9 @@ public class TransferWorker extends Worker {
     try {
       long deadline =
           System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(QUEUE_RUN_WAIT_SECONDS);
-      while (!(acquired = QUEUE_RUN.tryAcquire(1, java.util.concurrent.TimeUnit.SECONDS))) {
-        if (isStopped() || System.nanoTime() > deadline) break;
+      while (true) {
+        acquired = QUEUE_RUN.tryAcquire(1, java.util.concurrent.TimeUnit.SECONDS);
+        if (acquired || isStopped() || System.nanoTime() > deadline) break;
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

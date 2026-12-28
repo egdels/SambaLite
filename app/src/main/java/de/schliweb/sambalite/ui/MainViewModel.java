@@ -479,6 +479,8 @@ public class MainViewModel extends ViewModel {
   /** Callback interface for connection testing. */
   public interface ConnectionTestCallback {
     /**
+     * Called with the outcome of the test.
+     *
      * @param success whether the connection could be opened
      * @param detail on success the negotiated protocol and cipher (may be null), on failure the
      *     technical error including its causes

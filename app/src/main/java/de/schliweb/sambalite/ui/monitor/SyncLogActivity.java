@@ -212,9 +212,8 @@ public class SyncLogActivity extends AppCompatActivity {
         });
   }
 
-  private final class Adapter extends RecyclerView.Adapter<Holder> {
+  private static final class Adapter extends RecyclerView.Adapter<Holder> {
     private final List<SyncLogSearch.Result> results = new ArrayList<>();
-    private final long now = System.currentTimeMillis();
 
     @android.annotation.SuppressLint("NotifyDataSetChanged")
     void setResults(@NonNull List<SyncLogSearch.Result> newResults) {
@@ -242,7 +241,7 @@ public class SyncLogActivity extends AppCompatActivity {
     }
   }
 
-  private final class Holder extends RecyclerView.ViewHolder {
+  private static final class Holder extends RecyclerView.ViewHolder {
     private final View dot;
     private final TextView path;
     private final TextView decision;

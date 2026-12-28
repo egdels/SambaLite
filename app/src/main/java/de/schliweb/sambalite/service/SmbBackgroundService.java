@@ -103,7 +103,7 @@ public class SmbBackgroundService extends Service {
   // Temp storage for safe transfers
   @Getter private File tempDir;
 
-  private String initialContentForOp(ProgressFormat.Op op) {
+  private String initialContent() {
     return getString(R.string.preparing_ellipsis);
   }
 
@@ -288,7 +288,7 @@ public class SmbBackgroundService extends Service {
 
     ProgressFormat.Op op = ProgressFormat.Op.fromString(operationName);
     String title = opTitle(op);
-    String content = initialContentForOp(op);
+    String content = initialContent();
 
     // Update operation context flags based on the starting operation to ensure
     // the notification PendingIntent points to the correct screen on tap.
@@ -447,7 +447,7 @@ public class SmbBackgroundService extends Service {
     ProgressFormat.Op op = ProgressFormat.Op.UPLOAD;
     String title = opTitle(op);
     currentOperation = title;
-    updateNotificationImmediate(title, initialContentForOp(op));
+    updateNotificationImmediate(title, initialContent());
   }
 
   public void setDownloadParameters(@NonNull String connectionId, @NonNull String downloadPath) {
@@ -463,7 +463,7 @@ public class SmbBackgroundService extends Service {
     ProgressFormat.Op op = ProgressFormat.Op.DOWNLOAD;
     String title = opTitle(op);
     currentOperation = title;
-    updateNotificationImmediate(title, initialContentForOp(op));
+    updateNotificationImmediate(title, initialContent());
   }
 
   public void clearUploadParameters() {

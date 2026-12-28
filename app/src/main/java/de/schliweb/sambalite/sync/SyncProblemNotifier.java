@@ -235,8 +235,16 @@ public final class SyncProblemNotifier {
   /** The ID of the notification that sums up several syncs of one kind. */
   @VisibleForTesting
   static int summaryNotificationId(@NonNull Decision decision) {
-    // Below the range of the single notifications (base + up to 0x0FFF)
-    return NOTIFICATION_ID_BASE - 1 - decision.ordinal();
+    // Below the range of the single notifications (base + up to 0x0FFF). The numbers are fixed:
+    // a notification that is shown must keep its ID when the list of decisions changes.
+    int place =
+        switch (decision) {
+          case NONE -> 0;
+          case PROBLEM -> 1;
+          case RECOVERED -> 2;
+          case OVERDUE -> 3;
+        };
+    return NOTIFICATION_ID_BASE - 1 - place;
   }
 
   /** "25 folder syncs have problems". */

@@ -804,6 +804,7 @@ public class FileListController
    *
    * @return the selected paths, or null if no selection is active
    */
+  @SuppressWarnings("NonApiType") // a Bundle takes an ArrayList and nothing else
   public @Nullable java.util.ArrayList<String> getSelectionForSave() {
     return selectionMode && !selectedPaths.isEmpty()
         ? new java.util.ArrayList<>(selectedPaths)
