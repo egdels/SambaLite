@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.2] - 2026-12-28
+
 ### Fixed
 - **A sync that failed held back all other scheduled syncs for up to five hours**: All scheduled syncs share one periodic run. When one of them failed, for example because its server was switched off at night, the whole run asked Android to try again, and Android waited longer each time: 5, 10, 20, 40, 80, 160 minutes and then five hours. In that time no other sync ran either, so a sync set to every 15 minutes could stay idle for hours although its own server could be reached. Now a sync that failed waits on its own: it is tried again after 15 minutes, then after 30, 60 and so on, but never later than its own interval, and the next success, scheduled or by hand, ends the wait. The other syncs keep their times. "Sync now" is retried as before.
 - **Stopping a mirror sync could delete files on the target**: When a sync with "Mirror" was stopped while it was still listing the source folder, the unfinished list counted as complete. Files missing from it were then removed on the other side or moved to the trash, as long as they were less than half of all synced files. A stopped sync now deletes nothing more.
