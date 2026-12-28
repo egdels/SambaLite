@@ -64,7 +64,9 @@ public class SmbRepositoryImpl implements SmbRepository {
   private static final int COPY_BUFFER_SIZE = 256 * 1024;
   // Long-lived streaming reads fail after one retry or a total deadline, whichever comes first.
   private static final int MAX_STREAM_READ_ATTEMPTS = 2;
-  private static final long STREAM_READ_DEADLINE_MS = 12_000L;
+  // Long enough for a network that drops out for a moment, as when the phone changes its access
+  // point: a player that is told of an error stops for good, one that waits goes on.
+  private static final long STREAM_READ_DEADLINE_MS = 30_000L;
   private static final int MAX_STREAM_OPEN_ATTEMPTS = 2;
   static final ExecutorService STREAM_READ_EXECUTOR =
       Executors.newCachedThreadPool(
@@ -98,6 +100,10 @@ public class SmbRepositoryImpl implements SmbRepository {
   @NonNull private final SmartErrorHandler errorHandler;
   @NonNull private final ScheduledExecutorService scheduler;
   @NonNull private final ExecutorService streamReadExecutor;
+
+  /** How long one read of a stream may take; shorter in tests. */
+  long streamReadDeadlineMs = STREAM_READ_DEADLINE_MS;
+
   @NonNull private final Map<String, CachedShare> sessionCache = new ConcurrentHashMap<>();
   @NonNull private final Map<String, ReentrantLock> connectionLocks = new ConcurrentHashMap<>();
 
@@ -1333,8 +1339,7 @@ public class SmbRepositoryImpl implements SmbRepository {
         activeRead = attempt;
       }
 
-      long deadlineNanos =
-          System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STREAM_READ_DEADLINE_MS);
+      long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(streamReadDeadlineMs);
       // The worker reads into its own buffer: when a read times out, the framework may already
       // reuse the callback buffer for another request before the stuck worker returns.
       byte[] scratch = new byte[toRead];
@@ -1348,7 +1353,7 @@ public class SmbRepositoryImpl implements SmbRepository {
         throw new IOException("Could not start SMB stream read", e);
       }
       try {
-        int count = future.get(STREAM_READ_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        int count = future.get(streamReadDeadlineMs, TimeUnit.MILLISECONDS);
         System.arraycopy(scratch, 0, buffer, 0, count);
         return count;
       } catch (TimeoutException e) {

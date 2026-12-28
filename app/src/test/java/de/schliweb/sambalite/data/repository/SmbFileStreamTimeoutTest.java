@@ -80,8 +80,14 @@ public class SmbFileStreamTimeoutTest {
             }
           }
         };
-    return new SmbRepositoryImpl(mock(BackgroundSmbManager.class), streamReadExecutor);
+    SmbRepositoryImpl repository =
+        new SmbRepositoryImpl(mock(BackgroundSmbManager.class), streamReadExecutor);
+    repository.streamReadDeadlineMs = TEST_DEADLINE_MS;
+    return repository;
   }
+
+  /** The deadline of a read in these tests: the real one is far longer. */
+  private static final long TEST_DEADLINE_MS = 2_000L;
 
   @Test(timeout = 30_000)
   public void shortReads_areLoopedUntilRequestedBytesOrEof() throws Exception {
@@ -169,7 +175,7 @@ public class SmbFileStreamTimeoutTest {
       assertTrue(expected.getMessage().contains("timed out"));
     }
     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-    assertTrue("read must fail at its deadline, was " + elapsedMs + " ms", elapsedMs < 20_000);
+    assertTrue("read must fail at its deadline, was " + elapsedMs + " ms", elapsedMs >= TEST_DEADLINE_MS && elapsedMs < 10_000);
     assertArrayEquals(
         "caller buffer must stay untouched after a timeout",
         filled((byte) 0x7f, 16),
