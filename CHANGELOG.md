@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Stream videos directly from a share** (#57, contributed by [@dydyamotya](https://github.com/dydyamotya)): Choosing **Open** for a video now plays it straight from the SMB share in the external player instead of downloading the whole file to the phone first, so large videos start faster and do not fill the phone's storage. Seeking works while the video stays on the server. SambaLite reads a few megabytes ahead of the player and keeps trying for up to 30 seconds when the server is out of reach, so a short hiccup of the WiFi or a change of the access point does not stop the film. **Download** still saves an offline copy, other file types are opened as before, and only one video is streamed at a time. Codec support depends on the external player and device; embedded subtitles are handled by the external player.
 
+### Fixed
+- **Scheduled syncs of large folders could be ended by Android on Android 15 and later**: Android lets a sync service run for six hours a day in the background. Syncs with many files and a short interval used that up. The sync then went on without the service, did not notice when Android told it to stop, slowed down and was ended in the middle of a run. A scheduled sync now runs as an ordinary background job there: Android stops it in an orderly way after ten minutes at the earliest, and the next run goes on where it stopped. A sync started in the app is unchanged, as are scheduled syncs up to Android 14.
+
 ## [3.4.2] - 2026-12-28
 
 ### Fixed
