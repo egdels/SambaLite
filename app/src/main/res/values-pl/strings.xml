@@ -435,6 +435,8 @@
     <string name="sync_never">Nigdy</string>
     <string name="sync_never_synced">Nigdy nie synchronizowano</string>
     <string name="sync_running">Synchronizacja w toku…</string>
+    <string name="stream_notification_channel">Strumieniowanie wideo</string>
+    <string name="stream_notification_title">Strumieniowanie wideo w toku</string>
     <string name="sync_stop">Zatrzymaj synchronizację</string>
     <string name="sync_stopped">Synchronizacja zatrzymana</string>
     <string name="sync_pause">Wstrzymaj synchronizację</string>

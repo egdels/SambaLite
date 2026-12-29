@@ -423,6 +423,8 @@
     <string name="sync_never">Nunca</string>
     <string name="sync_never_synced">Nunca sincronizado</string>
     <string name="sync_running">Sincronización en curso…</string>
+    <string name="stream_notification_channel">Transmisión de vídeo</string>
+    <string name="stream_notification_title">Transmitiendo vídeo</string>
     <string name="sync_stop">Detener sincronización</string>
     <string name="sync_stopped">Sincronización detenida</string>
     <string name="sync_pause">Pausar sincronización</string>

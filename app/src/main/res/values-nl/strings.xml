@@ -413,6 +413,8 @@
     <string name="sync_never">Nooit</string>
     <string name="sync_never_synced">Nooit gesynchroniseerd</string>
     <string name="sync_running">Synchronisatie bezig…</string>
+    <string name="stream_notification_channel">Video streamen</string>
+    <string name="stream_notification_title">Video wordt gestreamd</string>
     <string name="sync_stop">Synchronisatie stoppen</string>
     <string name="sync_stopped">Synchronisatie gestopt</string>
     <string name="sync_pause">Synchronisatie pauzeren</string>

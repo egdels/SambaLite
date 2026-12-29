@@ -119,6 +119,12 @@
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
 
+        <!-- Keeps the process at work while a player reads a video stream -->
+        <service
+            android:name=".stream.MediaStreamService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Disable default WorkManager initializer; SambaLiteApp provides custom config -->
         <provider
             android:name="androidx.startup.InitializationProvider"

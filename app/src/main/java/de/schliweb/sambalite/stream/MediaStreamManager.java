@@ -65,6 +65,13 @@ public class MediaStreamManager {
     void onError(@NonNull String message);
   }
 
+  /** Keeps the process at work while a player reads; see {@link MediaStreamService}. */
+  interface Keeper {
+    void keep(@NonNull String fileName);
+
+    void letGo();
+  }
+
   private final Context appContext;
   private final SmbRepository smbRepository;
   final Executor executor;
@@ -77,6 +84,10 @@ public class MediaStreamManager {
   private final Set<Session> liveSessions = new HashSet<>();
   private boolean shutdown;
 
+  Keeper keeper;
+  private final Object keeperLock = new Object();
+  private boolean keeping;
+
   public MediaStreamManager(@NonNull Context context, @NonNull SmbRepository smbRepository) {
     this(context, smbRepository, Executors.newSingleThreadExecutor(daemonFactory("MediaStream")));
   }
@@ -86,6 +97,48 @@ public class MediaStreamManager {
     this.appContext = context.getApplicationContext();
     this.smbRepository = smbRepository;
     this.executor = executor;
+    this.keeper =
+        new Keeper() {
+          @Override
+          public void keep(@NonNull String fileName) {
+            MediaStreamService.start(appContext, fileName);
+          }
+
+          @Override
+          public void letGo() {
+            MediaStreamService.stop(appContext);
+          }
+        };
+  }
+
+  /**
+   * Starts or stops what keeps the process at work, after a change to a stream: wanted while a
+   * player holds a stream's file, and for the moment between two holds (a player that looks at the
+   * file, closes it and opens it again).
+   */
+  private void updateKeeper() {
+    synchronized (keeperLock) {
+      String fileName = null;
+      synchronized (lock) {
+        for (Session session : liveSessions) {
+          if (!session.closed && (session.openDescriptors > 0 || !session.unheld)) {
+            fileName = session.fileName;
+            break;
+          }
+        }
+      }
+      try {
+        if (fileName != null && !keeping) {
+          keeping = true;
+          keeper.keep(fileName);
+        } else if (fileName == null && keeping) {
+          keeping = false;
+          keeper.letGo();
+        }
+      } catch (RuntimeException e) {
+        LogUtils.w(TAG, "Stream service: " + e.getClass().getSimpleName());
+      }
+    }
   }
 
   /**
@@ -190,6 +243,7 @@ public class MediaStreamManager {
         liveSessions.add(session);
       }
       session.scheduleWatchers();
+      updateKeeper();
       if (callback != null) {
         mainHandler.post(
             () -> {
@@ -253,6 +307,7 @@ public class MediaStreamManager {
     mainHandler.removeCallbacks(session.handleReleaseTask);
     mainHandler.removeCallbacks(session.sessionExpiryTask);
     mainHandler.removeCallbacks(session.idleCheck);
+    updateKeeper();
     Runnable close =
         () -> {
           try {
@@ -308,6 +363,9 @@ public class MediaStreamManager {
     boolean closed;
     boolean handleReleased;
 
+    /** No player has held the file for a while: nothing to keep the process at work for. */
+    boolean unheld;
+
     Session(
         @NonNull String token,
         @NonNull String fileName,
@@ -358,10 +416,12 @@ public class MediaStreamManager {
         }
         openDescriptors++;
         handleReleased = false;
+        unheld = false;
         touch();
       }
       mainHandler.removeCallbacks(handleReleaseTask);
       mainHandler.removeCallbacks(sessionExpiryTask);
+      updateKeeper();
       return true;
     }
 
@@ -396,11 +456,15 @@ public class MediaStreamManager {
     private void onHandleReleaseExpired() {
       boolean releaseHandle = false;
       synchronized (lock) {
-        if (!closed && openDescriptors == 0 && !handleReleased) {
-          handleReleased = true;
-          releaseHandle = true;
+        if (!closed && openDescriptors == 0) {
+          unheld = true;
+          if (!handleReleased) {
+            handleReleased = true;
+            releaseHandle = true;
+          }
         }
       }
+      updateKeeper();
       if (releaseHandle) {
         releaseHandle();
       }

@@ -401,4 +401,109 @@ public class MediaStreamManagerTest {
     assertNotNull(manager.getStream(token));
     assertFalse(fakeStream.closed.get());
   }
+
+  /** What the manager told the keeper, in order. */
+  private static java.util.List<String> recordKeeper(MediaStreamManager manager) {
+    java.util.List<String> told = new java.util.ArrayList<>();
+    manager.keeper =
+        new MediaStreamManager.Keeper() {
+          @Override
+          public void keep(String fileName) {
+            told.add("keep " + fileName);
+          }
+
+          @Override
+          public void letGo() {
+            told.add("let go");
+          }
+        };
+    return told;
+  }
+
+  @Test
+  public void processIsKeptAtWorkWhileAPlayerHoldsTheFile() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    when(repository.openFileStream(any(), anyString())).thenReturn(new FakeSmbFileStream(CONTENT));
+    MediaStreamManager manager = directManager(repository);
+    java.util.List<String> told = recordKeeper(manager);
+
+    Result result = startAndWait(manager, connection());
+    assertEquals("from the moment the stream is there", Arrays.asList("keep My movie.mp4"), told);
+
+    MediaStreamManager.Session session =
+        manager.getStream(MediaStreamProvider.tokenFromUri(result.uri));
+    assertTrue(session.openDescriptor());
+    // a film paused for longer than any timeout: the player still holds the file
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(20));
+    assertEquals(Arrays.asList("keep My movie.mp4"), told);
+
+    session.releaseDescriptor();
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29));
+    assertEquals("a player may open the file again in a moment", 1, told.size());
+
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    assertEquals(Arrays.asList("keep My movie.mp4", "let go"), told);
+  }
+
+  @Test
+  public void aPlayerThatNeverOpensTheFile_processIsLetGoAfter30s() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    when(repository.openFileStream(any(), anyString())).thenReturn(new FakeSmbFileStream(CONTENT));
+    MediaStreamManager manager = directManager(repository);
+    java.util.List<String> told = recordKeeper(manager);
+
+    startAndWait(manager, connection());
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+
+    assertEquals(Arrays.asList("keep My movie.mp4", "let go"), told);
+  }
+
+  @Test
+  public void aPlayerThatComesBackLater_processIsKeptAgain() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    when(repository.openFileStream(any(), anyString())).thenReturn(new FakeSmbFileStream(CONTENT));
+    MediaStreamManager manager = directManager(repository);
+    java.util.List<String> told = recordKeeper(manager);
+
+    Result result = startAndWait(manager, connection());
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+    MediaStreamManager.Session session =
+        manager.getStream(MediaStreamProvider.tokenFromUri(result.uri));
+    assertTrue(session.openDescriptor());
+
+    assertEquals(Arrays.asList("keep My movie.mp4", "let go", "keep My movie.mp4"), told);
+  }
+
+  @Test
+  public void closingTheStream_letsTheProcessGo() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    when(repository.openFileStream(any(), anyString())).thenReturn(new FakeSmbFileStream(CONTENT));
+    MediaStreamManager manager = directManager(repository);
+    java.util.List<String> told = recordKeeper(manager);
+
+    Result result = startAndWait(manager, connection());
+    manager.closeStream(result.uri);
+
+    assertEquals(Arrays.asList("keep My movie.mp4", "let go"), told);
+  }
+
+  @Test
+  public void aSecondFilmWhileThePlayerStillHoldsTheFirst_processStaysKept() throws Exception {
+    SmbRepository repository = mock(SmbRepository.class);
+    when(repository.openFileStream(any(), anyString()))
+        .thenReturn(new FakeSmbFileStream(CONTENT), new FakeSmbFileStream(CONTENT));
+    MediaStreamManager manager = directManager(repository);
+    java.util.List<String> told = recordKeeper(manager);
+
+    Result first = startAndWait(manager, connection());
+    MediaStreamManager.Session held =
+        manager.getStream(MediaStreamProvider.tokenFromUri(first.uri));
+    assertTrue(held.openDescriptor());
+    startAndWait(manager, connection());
+
+    assertEquals("kept once, never let go in between", Arrays.asList("keep My movie.mp4"), told);
+
+    manager.shutdown();
+    assertEquals(Arrays.asList("keep My movie.mp4", "let go"), told);
+  }
 }

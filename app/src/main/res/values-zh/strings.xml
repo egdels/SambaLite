@@ -404,6 +404,8 @@
     <string name="sync_never">从未</string>
     <string name="sync_never_synced">从未同步</string>
     <string name="sync_running">正在同步…</string>
+    <string name="stream_notification_channel">视频串流</string>
+    <string name="stream_notification_title">正在串流视频</string>
     <string name="sync_stop">停止同步</string>
     <string name="sync_stopped">同步已停止</string>
     <string name="sync_pause">暂停同步</string>
