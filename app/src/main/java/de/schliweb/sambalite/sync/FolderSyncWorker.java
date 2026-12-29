@@ -139,6 +139,19 @@ public class FolderSyncWorker extends Worker {
   public static final String KEY_WIFI_CATCH_UP = "wifi_catch_up";
 
   /**
+   * Input: the run was started by the user in the app, not by the schedule. Only such a run asks
+   * for a foreground service on Android 15 and later (see {@link #runsAsForegroundService}).
+   */
+  public static final String KEY_USER_STARTED = "user_started";
+
+  /**
+   * How long the notification of a run without a foreground service stays at most: a job of the
+   * system runs for half an hour at the longest, and the notification of a run that was killed must
+   * not stay for good.
+   */
+  private static final long BACKGROUND_NOTIFICATION_TIMEOUT_MS = 35 * 60_000L;
+
+  /**
    * Input key of a catch-up run: when the periodic run skipped the WiFi-only syncs. A sync it
    * catches up counts as synced then, so that it stays due at its usual time: counted from the
    * catch-up, a daily sync caught up in the evening would not be due at the next morning's run.
@@ -231,7 +244,40 @@ public class FolderSyncWorker extends Worker {
     return createForegroundInfo();
   }
 
+  /**
+   * Whether a run asks for a foreground service.
+   *
+   * <p>From Android 15 on, a foreground service of the type "dataSync" may run for six hours in 24
+   * while the app is in the background. Scheduled syncs of large folders use that up, and the
+   * service is then refused. WorkManager nevertheless treats the work as foreground work and
+   * ignores it when the system stops the job: the sync went on in a process the system took for
+   * idle, and was killed for the CPU time it used. A scheduled run therefore runs as a plain job
+   * there: the system gives it ten minutes at least, stops it in an orderly way, and the next run
+   * goes on where this one stopped. A run the user starts in the app keeps the service; the limit
+   * starts anew whenever the app comes to the foreground.
+   */
+  /** The Android version this worker goes by; tests set another one. */
+  @androidx.annotation.VisibleForTesting static int sdk = Build.VERSION.SDK_INT;
+
+  static boolean runsAsForegroundService(boolean userStarted, int sdk) {
+    return userStarted || sdk < Build.VERSION_CODES.VANILLA_ICE_CREAM;
+  }
+
   private ForegroundInfo createForegroundInfo() {
+    Notification notification = runningNotification(0);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      return new ForegroundInfo(
+          SYNC_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+    }
+    return new ForegroundInfo(SYNC_NOTIFICATION_ID, notification);
+  }
+
+  /**
+   * The notification of a running sync.
+   *
+   * @param timeoutMs after this time the system removes it by itself, 0 for never
+   */
+  private Notification runningNotification(long timeoutMs) {
     Context context = getApplicationContext();
 
     NotificationChannel channel =
@@ -246,21 +292,49 @@ public class FolderSyncWorker extends Worker {
       manager.createNotificationChannel(channel);
     }
 
-    Notification notification =
+    NotificationCompat.Builder builder =
         new NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
             .setContentTitle(context.getString(de.schliweb.sambalite.R.string.sync_running))
             .setSmallIcon(de.schliweb.sambalite.R.drawable.ic_notification)
             .setOngoing(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build();
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      return new ForegroundInfo(
-          SYNC_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            .setPriority(NotificationCompat.PRIORITY_LOW);
+    if (timeoutMs > 0) {
+      builder.setTimeoutAfter(timeoutMs);
     }
-    return new ForegroundInfo(SYNC_NOTIFICATION_ID, notification);
+    return builder.build();
   }
+
+  /** Shows the notification of a run that has no foreground service to show it. */
+  private void showBackgroundNotification() {
+    try {
+      NotificationManager manager =
+          getApplicationContext().getSystemService(NotificationManager.class);
+      if (manager != null) {
+        manager.notify(
+            SYNC_NOTIFICATION_ID, runningNotification(BACKGROUND_NOTIFICATION_TIMEOUT_MS));
+        backgroundNotificationShown = true;
+      }
+    } catch (RuntimeException e) {
+      LogUtils.w(TAG, "Could not show the sync notification: " + e.getMessage());
+    }
+  }
+
+  private void removeBackgroundNotification() {
+    if (!backgroundNotificationShown) return;
+    backgroundNotificationShown = false;
+    try {
+      NotificationManager manager =
+          getApplicationContext().getSystemService(NotificationManager.class);
+      if (manager != null) {
+        manager.cancel(SYNC_NOTIFICATION_ID);
+      }
+    } catch (RuntimeException e) {
+      LogUtils.w(TAG, "Could not remove the sync notification: " + e.getMessage());
+    }
+  }
+
+  private boolean backgroundNotificationShown;
 
   @NonNull
   @Override
@@ -268,6 +342,7 @@ public class FolderSyncWorker extends Worker {
     try {
       return syncConfigs();
     } finally {
+      removeBackgroundNotification();
       // A notification that sums up several syncs gets its final state
       problemNotifications.finish(getApplicationContext());
     }
@@ -286,12 +361,18 @@ public class FolderSyncWorker extends Worker {
         TAG,
         "Sync type: " + (isManualSync ? "manual (config=" + specificConfigId + ")" : "periodic"));
 
-    // Promote to foreground to show notification and survive app kill
-    try {
-      setForegroundAsync(createForegroundInfo());
-      LogUtils.i(TAG, "Successfully promoted to foreground service");
-    } catch (Exception e) {
-      LogUtils.w(TAG, "Could not promote to foreground: " + e.getMessage());
+    boolean userStarted = getInputData().getBoolean(KEY_USER_STARTED, false);
+    if (runsAsForegroundService(userStarted, sdk)) {
+      // A foreground service shows the notification and keeps the process alive
+      try {
+        setForegroundAsync(createForegroundInfo());
+        LogUtils.i(TAG, "Asked for a foreground service");
+      } catch (Exception e) {
+        LogUtils.w(TAG, "Could not promote to foreground: " + e.getMessage());
+      }
+    } else {
+      LogUtils.i(TAG, "Scheduled run: running as a job, without a foreground service");
+      showBackgroundNotification();
     }
 
     SyncRepository syncRepository = new SyncRepository(getApplicationContext());

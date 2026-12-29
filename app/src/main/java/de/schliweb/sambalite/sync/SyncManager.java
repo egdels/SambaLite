@@ -301,6 +301,10 @@ public class SyncManager {
     OneTimeWorkRequest request =
         new OneTimeWorkRequest.Builder(FolderSyncWorker.class)
             .setConstraints(constraints)
+            .setInputData(
+                new androidx.work.Data.Builder()
+                    .putBoolean(FolderSyncWorker.KEY_USER_STARTED, true)
+                    .build())
             .addTag(UNIQUE_WORK_NAME)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build();
@@ -337,6 +341,7 @@ public class SyncManager {
         new androidx.work.Data.Builder()
             .putString(FolderSyncWorker.KEY_SYNC_CONFIG_ID, configId)
             .putBoolean(FolderSyncWorker.KEY_IGNORE_WIFI_ONLY, ignoreWifiOnly)
+            .putBoolean(FolderSyncWorker.KEY_USER_STARTED, true)
             .build();
 
     OneTimeWorkRequest request =
