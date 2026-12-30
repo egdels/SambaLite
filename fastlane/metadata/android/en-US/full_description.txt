@@ -10,13 +10,24 @@ Main features:
 • Manage connections: SMB server (hostname/IP), share/path, username, password, optional domain
 • Multiple connections with custom names
 • Connection testing with clear error messages
+• Find SMB servers on the local network
+• Import and export connections as a file
 • Secure credential storage (Android Keystore)
+• Optional access protection with biometrics or the device screen lock
 • File browser with name, type, size, and modification date
+• Optional thumbnails for pictures
 • Pull-to-refresh
 • Sorting (name, date, size)
-• File operations: download, upload, delete, rename
+• File search with wildcards, optionally including subfolders
+• File operations: download, upload, delete, rename, create folder
+• Upload and download of whole folders
+• Transfer queue that keeps running in the background
+• Upload from other apps via the Android share menu
+• Folder sync: device to server, server to device, or both ways; by hand or on a schedule, optionally on WiFi only
+• Stream videos from a share in an external player without downloading them first
 • File properties
 • Dark/Light mode (system default)
+• Available in English, German, Spanish, French, Dutch, Polish, and Chinese
 
 Compatibility:
 
