@@ -72,7 +72,7 @@
 
     <header>
         <h1>Privacy Policy for SambaLite</h1>
-        <p class="last-updated"><strong>Last Updated:</strong> 2025-10-09</p>
+        <p class="last-updated"><strong>Last Updated:</strong> 2026-12-30</p>
     </header>
 
     <div class="container">
@@ -127,16 +127,23 @@
             <li><strong>View data</strong>: You can view all saved connections within the app.</li>
             <li><strong>Edit data</strong>: You can edit or update your saved connections at any time.</li>
             <li><strong>Delete data</strong>: You can delete individual connections or all saved data through the app's interface.</li>
-            <li><strong>App permissions</strong>: SambaLite only requests the minimum permissions necessary for its functionality (network access and storage access for file operations).</li>
+            <li><strong>App permissions</strong>: SambaLite only requests the minimum permissions necessary for its functionality (listed under "App Permissions" below).</li>
         </ul>
 
         <h2>App Permissions</h2>
-        <p>SambaLite requires the following permissions for its core functionality:</p>
+        <p>SambaLite declares the following permissions:</p>
         <ul>
             <li><strong>Internet access</strong> (INTERNET): Required to establish connections to SMB shares</li>
-            <li><strong>Network state</strong> (ACCESS_NETWORK_STATE): Enables checking network connectivity status</li>
+            <li><strong>Network and WiFi state</strong> (ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE): Checks whether a network or WiFi connection is available, for example before a sync starts</li>
+            <li><strong>Foreground service</strong> (FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC): Keeps transfers, folder syncs and video streaming running while the app is not on screen</li>
+            <li><strong>Notifications</strong> (POST_NOTIFICATIONS): Shows the progress of transfers and syncs and that a video is being streamed. Android asks for your consent; the app also works without it</li>
+            <li><strong>Wake lock</strong> (WAKE_LOCK): Keeps the device awake while a transfer or sync is running</li>
+            <li><strong>Start after reboot</strong> (RECEIVE_BOOT_COMPLETED): Re-plans scheduled syncs after the device has restarted</li>
+            <li><strong>Battery optimization exemption</strong> (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS): Lets you exempt SambaLite from battery optimization so that scheduled syncs run reliably. Only applied if you confirm it in the Android dialog</li>
+            <li><strong>Location in photos and videos</strong> (ACCESS_MEDIA_LOCATION): Without it, Android removes the GPS data from photos and videos before the app reads them. SambaLite asks for it when you first upload media, so that your files arrive on your server unchanged. The app does not read your device's location and does not evaluate the GPS data</li>
+            <li><strong>Biometrics</strong> (USE_BIOMETRIC): For the optional app lock with fingerprint or face. Biometric data stays with Android; the app only learns whether the check succeeded</li>
         </ul>
-        <p>These permissions are automatically granted during installation and do not require additional confirmation from the user. SambaLite does not request any additional permissions that would allow access to sensitive device data.</p>
+        <p>Access to files and folders on your device goes through the Android file picker and covers only what you select; SambaLite holds no general storage permission. Notifications and the media location require your consent at runtime, and the battery exemption your confirmation; the other permissions are granted at installation. SambaLite requests no permission for your device's location, contacts, phone, SMS, camera or microphone.</p>
 
         <h2>Children's Privacy</h2>
         <p>SambaLite is not directed at children under the age of 13, and we do not knowingly collect personal information from children under 13.</p>

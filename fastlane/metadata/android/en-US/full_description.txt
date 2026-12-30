@@ -35,7 +35,7 @@ SambaLite only requests the permissions required for its functionality:
 
 • Network access (SMB communication)
 • Access to user-selected storage locations (via Android system file picker)
-• Foreground service and notifications (for reliable background transfers and progress display)
+• Foreground service and notifications (for reliable background transfers, sync and video streaming, and progress display)
 
 No data is collected or transmitted to third parties.
 
