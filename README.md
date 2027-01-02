@@ -201,6 +201,24 @@ Together with SambaLite it enables a fully automated document workflow:
 This setup effectively turns your smartphone into a **mobile network
 scanner** for self-hosted document archives such as **paperless-ngx**.
 
+### PlayOnly
+
+[PlayOnly](https://github.com/egdels/PlayOnly) is an open-source video
+player for Android, macOS, Windows and Linux that only plays: no library,
+no accounts, no permissions.
+
+SambaLite streams a video from the share to a player app without
+downloading it first; PlayOnly is such a player:
+
+    Video on the NAS
+       ↓
+    Tap it in SambaLite
+       ↓
+    Plays in PlayOnly
+
+It plays the common formats, including MKV, AVI, WMV and VOB, with audio
+track and subtitle selection, and goes on where a film was left.
+
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.

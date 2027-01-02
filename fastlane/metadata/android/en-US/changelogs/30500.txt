@@ -1,3 +1,4 @@
 - New: Videos play straight from the share. "Open" starts a video in your video player without downloading the whole file first, and you can jump to any position. Large films start within seconds and take no space on the phone.
 - "Download" still saves a copy to the phone; other files open as before.
 - Thanks to dydyamotya, who contributed this feature.
+- Fixed: on Android 15 and later, scheduled syncs of large folders could be ended by Android in the middle of a run.

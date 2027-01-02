@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2027-01-02
+
 ### Added
 - **Stream videos directly from a share** (#57, contributed by [@dydyamotya](https://github.com/dydyamotya)): Choosing **Open** for a video now plays it straight from the SMB share in the external player instead of downloading the whole file to the phone first, so large videos start faster and do not fill the phone's storage. Seeking works while the video stays on the server. SambaLite reads a few megabytes ahead of the player and keeps trying for up to 30 seconds when the server is out of reach, so a short hiccup of the WiFi or a change of the access point does not stop the film. While a player holds the video, a notification shows that SambaLite is streaming: without it, Android would put the app to sleep once the player is on the screen, and the film would stop after about a minute. **Download** still saves an offline copy, other file types are opened as before, and only one video is streamed at a time. Codec support depends on the external player and device; embedded subtitles are handled by the external player.
 
